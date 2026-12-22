@@ -1,0 +1,31 @@
+# 编译结果
+bin/
+obj/
+dist/
+*.exe
+*.dll
+*.pdb
+*.zip
+
+# 个人设置和密钥
+settings.json
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# 运行时的截图、日志和临时文件
+captures/
+logs/
+*.log
+tmp/
+
+# 编辑器和系统
+.vs/
+.vscode/
+.idea/
+*.user
+Thumbs.db
+Desktop.ini
+.DS_Store
