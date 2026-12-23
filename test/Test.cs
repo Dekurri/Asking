@@ -283,7 +283,7 @@ static class Test {
         var early = Q("停"); early.Clear(); mv.Begin(early, null); mv.Working(true, ""); early.Mull("想到一半"); mv.Refresh(); Click(mv.HeadButton); mv.Refresh(); Is("想的时候也能自己收起", mv.Flow == null && mv.Minds); early.Note = "停下了。"; mv.Finish(null); Is("没想完就停：不写时间", mv.Head == "思考过程　▸", mv.Head); mv.Wipe(); Is("再试一次时清掉旧的思考", !mv.Minds); set.ShowThought = false; early.Mull("又想"); mv.Refresh(); Is("设置里关了就不显示", !mv.Minds); set.ShowThought = true;
 
         var doc = new System.Windows.Documents.FlowDocument(); Prose.Fill(doc, "前面\n```\nx=1\n```\n后面", 14, null); string got = new System.Windows.Documents.TextRange(doc.ContentStart, doc.ContentEnd).Text; Is("代码前后的顺序不乱", got.IndexOf("前面") < got.IndexOf("x=1") && got.IndexOf("x=1") < got.IndexOf("后面"), got);
-        string file = Settings.Where = Path.Combine(dir, "settings-test.json"); File.Delete(file); var f = new Fake(); set = new Settings(); Is("什么都不预填", set.Now.Url == "" && set.Now.Model == "" && !set.Now.Ready); var c = new Client(set) { Who = u => "deepseek" }; var d = new SetView(set) { Hotkey = (m, vk) => vk != 0x79 }; Boot.Name = "Asking-test"; try { Boot.Set(false); d.Fill(); int told = 0; d.Pet += () => told++; Is("自己走动默认关", d.WalkBox.IsChecked == false && d.WalkBox.IsEnabled); d.WalkBox.IsChecked = true; Click2(d.WalkBox); Is("打开走动：存下来，马上生效", Settings.Load().Walk && told == 1); d.WalkBox.IsChecked = false; Click2(d.WalkBox); Is("开机启动默认关", d.BootBox.IsChecked == false && !Boot.On); d.BootBox.IsChecked = true; Click2(d.BootBox); Is("打开就记上，带安静参数", Boot.On && d.BootBox.IsChecked == true && ((string)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", "")).EndsWith("test.exe\" -quiet")); d.BootBox.IsChecked = false; Click2(d.BootBox); Is("关掉就删干净", !Boot.On && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", null) == null); } finally { Boot.Set(false); } Is("版本号", Boot.Version == "1.3.2", Boot.Version); Draw(Sheet.Frame(d), 640, 780, "settings-empty"); Free(d); Is("第一次打开：先选哪家", Word(d, "Gemini") != null && Word(d, "其他") != null && Word(d, "保存并测试") == null); Click(Word(d, "其他"));
+        string file = Settings.Where = Path.Combine(dir, "settings-test.json"); File.Delete(file); var f = new Fake(); set = new Settings(); Is("什么都不预填", set.Now.Url == "" && set.Now.Model == "" && !set.Now.Ready); var c = new Client(set) { Who = u => "deepseek" }; var d = new SetView(set) { Hotkey = (m, vk) => vk != 0x79 }; Boot.Name = "Asking-test"; try { Boot.Set(false); d.Fill(); int told = 0; d.Pet += () => told++; Is("自己走动默认关", d.WalkBox.IsChecked == false && d.WalkBox.IsEnabled); d.WalkBox.IsChecked = true; Click2(d.WalkBox); Is("打开走动：存下来，马上生效", Settings.Load().Walk && told == 1); d.WalkBox.IsChecked = false; Click2(d.WalkBox); Is("开机启动默认关", d.BootBox.IsChecked == false && !Boot.On); d.BootBox.IsChecked = true; Click2(d.BootBox); Is("打开就记上，带安静参数", Boot.On && d.BootBox.IsChecked == true && ((string)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", "")).EndsWith("test.exe\" -quiet")); d.BootBox.IsChecked = false; Click2(d.BootBox); Is("关掉就删干净", !Boot.On && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", null) == null); } finally { Boot.Set(false); } Is("版本号", Boot.Version == "1.3.3", Boot.Version); Draw(Sheet.Frame(d), 640, 780, "settings-empty"); Free(d); Is("第一次打开：先选哪家", Word(d, "Gemini") != null && Word(d, "其他") != null && Word(d, "保存并测试") == null); Click(Word(d, "其他"));
         Is("没地址不让存", d.Shops.Store() == "还没填接口地址。", d.Shops.Store()); d.Shops.Enter("https://a.com", "m", ""); Is("没 Key 不让存", d.Shops.Store() == "还没填 Key。", d.Shops.Store()); d.Shops.Enter("http://a.com", "m", "k"); Is("地址不对会说", d.Shops.Store().Contains("https")); d.Shops.Enter("https://api.deepseek.com", "deepseek-flash", KEY); Is("存下来", d.Shops.Store() == null && File.Exists(file)); Is("文件里没有明文 Key", !File.ReadAllText(file).Contains(KEY)); var back = Settings.Load(); Is("再打开还在", back.Now.GetKey() == KEY && back.Now.Model == "deepseek-flash" && back.Vk == 0x78);
         Is("默认显示思考过程", back.ShowThought && d.ShowBox.IsChecked == true); d.ShowBox.IsChecked = false; Click2(d.ShowBox); Is("关掉显示会记住", !set.ShowThought && !Settings.Load().ShowThought); set.ShowThought = true;
         Is("默认人民币，能换成美元", back.Coin == "CNY" && d.Coin[0].IsChecked == true); d.Coin[1].IsChecked = true; Is("换了货币会记住", set.Coin == "USD" && Settings.Load().Coin == "USD"); d.Fill(); Is("再打开还是美元", d.Coin[1].IsChecked == true);
@@ -645,6 +645,107 @@ static class Test {
         using (var f = File.Create(Path.Combine(dir, name + ".png"))) e.Save(f);
     }
 
+    /// 设置文件：看得懂、只写改过的、坏了不丢东西
+    static void Kept() {
+        string home = Path.Combine(dir, "settings-kept");
+        if (Directory.Exists(home)) Directory.Delete(home, true);
+        Directory.CreateDirectory(home);
+        string file = Settings.Where = Path.Combine(home, "settings.json");
+        Func<string> text = () => File.ReadAllText(file, Encoding.UTF8);
+        Func<string[]> rest = () => Directory.GetFiles(home).Where(x => x != file).ToArray();
+
+        var set = Settings.Load();
+        Is("第一次打开，没有文件：不算坏", set.Trouble == "" && set.Shops.Count == 0 && rest().Length == 0);
+        Is("什么都没改：是空的", set.Save() && text() == "{}\r\n", text());
+        set.Size = 2;
+        set.Search = false;
+        set.Wide = 612.34567;
+        set.Save();
+        Is("一项一行，只写改过的", text() == "{\r\n  \"Search\": false,\r\n  \"Size\": 2,\r\n  \"Wide\": 612.35\r\n}\r\n", text());
+        set.Size = 1;
+        set.Search = true;
+        set.Wide = 500;
+        set.Save();
+        Is("改回默认就不写了", text() == "{}\r\n", text());
+
+        var a = new Shop { Name = "甲 & 'x' <\\u0026> \"引号\"", Url = "https://a.com/v1?x=1&y=2", Model = "m1", Models = { "m1", "m2" } };
+        a.SetKey(KEY);
+        a.Learn("m1", new Mind { Levels = { "low", "high" }, Usual = "high" });
+        a.Learn("m2", new Mind());
+        a.Choose("m1", "low");
+        a.Saw("m1", true);
+        a.Saw("m2", false);
+        a.Owes = true;
+        var b = new Shop { Url = "https://api.anthropic.com", Format = "anthropic", Model = "一个名字特别长的模型0", Models = Enumerable.Range(0, 12).Select(i => "一个名字特别长的模型" + i).ToList() };
+        set.Keep(a);
+        set.Keep(b);
+        set.Use(b, "一个名字特别长的模型3");
+        set.Pet = false; set.Walk = true; set.PetMoved = true; set.PetX = -120.5; set.PetY = 33; set.PetSize = 1.7;
+        set.Mod = 1; set.Vk = 0x51; set.Whole = true; set.ShowThought = false; set.Coin = "USD"; set.High = 700; set.Tall = true;
+        set.Save();
+        string first = text();
+        File.Copy(file, Path.Combine(dir, "settings-look.txt"), true);
+        Is("短的写一行，长的拆开；网址看得懂", first.Contains("\"Models\": [\"m1\", \"m2\"]") && first.Contains("\r\n        \"一个名字特别长的模型3\",\r\n") && first.Contains("?x=1&y=2") && first.Contains("甲 & 'x' <"), first);
+        Is("没有明文 Key，不该存的没存", !first.Contains(KEY) && !first.Contains("Owes") && !first.Contains("Trouble") && !first.Contains("Think\""), first);
+        var back = Settings.Load();
+        var js = new System.Web.Script.Serialization.JavaScriptSerializer();
+        Is("每一项读回来都一样", js.Serialize(back) == js.Serialize(set), js.Serialize(back) + " 应该是 " + js.Serialize(set));
+        Is("Key 解得开；不能调思考的还是不能调", back.Shops[0].GetKey() == KEY && back.Shops[0].Mind("m2").Levels.Count == 0 && back.Now.Name == "Anthropic");
+        back.Save();
+        Is("再存一遍一个字不变", text() == first);
+        File.WriteAllText(file, js.Serialize(set), new UTF8Encoding(false));
+        back = Settings.Load();
+        back.Save();
+        Is("以前挤成一行的：照样读，存一次就变整齐", back.Trouble == "" && text() == first, text());
+        File.WriteAllText(file, first, new UTF8Encoding(true));
+        Is("记事本改过、带了标记的也能读", Settings.Load().Shops.Count == 2);
+        Is("没留下别的文件", rest().Length == 0, string.Join(" ", rest()));
+
+        File.WriteAllText(file, "{\"Size\":9,\"Wide\":-5,\"High\":0}");
+        back = Settings.Load();
+        Is("数字写过头：拉回能用的范围", back.Trouble == "" && back.Size == 2 && back.Wide > 300 && back.High > 250, back.Size + " " + back.Wide + " " + back.High);
+
+        // 各种改坏了的样子：原样留一份，再从头来
+        var gbk = Encoding.GetEncoding(936);
+        var broken = new Dictionary<string, byte[]> {
+            { "少了半截", Encoding.UTF8.GetBytes(first.Substring(0, first.Length / 2)) },
+            { "多个逗号", Encoding.UTF8.GetBytes("{\r\n  \"Size\": 2,\r\n}") },
+            { "类型不对", Encoding.UTF8.GetBytes("{\"Size\":\"大\"}") },
+            { "供应商是空的", Encoding.UTF8.GetBytes("{\"Shops\":[null]}") },
+            { "地址是空的", Encoding.UTF8.GetBytes("{\"Shops\":[{\"Id\":1,\"Url\":null}]}") },
+            { "整个是空的", new byte[0] },
+            { "编码不对", gbk.GetBytes(first) }
+        };
+        foreach (var x in broken) {
+            File.WriteAllBytes(file, x.Value);
+            back = Settings.Load();
+            var kept = rest();
+            bool same = kept.Length == 1 && File.ReadAllBytes(kept[0]).SequenceEqual(x.Value);
+            Is("改坏了（" + x.Key + "）：原样留着，说清楚叫什么", same && back.Trouble.Contains(Path.GetFileName(kept[0])) && back.Shops.Count == 0, kept.Length + back.Trouble);
+            back.Size = 0;
+            Is("　之后照常能存，留的那份不动", back.Save() && Settings.Load().Size == 0 && Settings.Load().Trouble == "" && rest().Length == 1 && File.ReadAllBytes(rest()[0]).SequenceEqual(x.Value));
+            foreach (string k in rest()) File.Delete(k);
+        }
+
+        File.WriteAllText(file, first, new UTF8Encoding(false));
+        using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+            back = Settings.Load();
+            Is("被别的软件占着：说清楚，不存，不盖掉", back.Trouble.Contains("挪不开") && !back.Save());
+        }
+        Is("　原来的一个字没动", text() == first && rest().Length == 0, string.Join(" ", rest()));
+        Is("　放开以后再存：先把原来的留好", back.Save() && rest().Length == 1 && File.ReadAllText(rest()[0]) == first);
+        foreach (string k in rest()) File.Delete(k);
+        File.WriteAllText(file, first, new UTF8Encoding(false));
+        var hold = File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Task.Run(() => { Thread.Sleep(150); hold.Dispose(); });
+        back = Settings.Load();
+        Is("只占了一小会儿：等一下就读到了", back.Trouble == "" && back.Shops.Count == 2);
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        Is("文件只读：说存不了，不留半截文件", !back.Save() && rest().Length == 0 && text() == first, string.Join(" ", rest()));
+        File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(home, true);
+    }
+
     /// 答案窗口拉大拉小：八个方向、最小、记住、一下拉满再变回来
     static void Size(Bitmap shot) {
         if (Process.GetCurrentProcess().SessionId != 0) { log.WriteLine("跳过：这里有桌面，不弹窗"); return; }
@@ -758,7 +859,15 @@ static class Test {
         again.sizer.Full();
         Pump(60);
         Is("还能变回原来的高矮", !full() && Math.Abs(real().Height - Settings.Load().High - Sheet.Edge * 2) < 1.5 && real().Top >= top - 1.5, real());
+        foreach (string x in Directory.GetFiles(dir, "settings-size-*.json")) File.Delete(x); // 上次没跑完剩下的
+        File.WriteAllText(Settings.Where, "{\"Size\": 2,}");
+        var lost = open(Settings.Load());
+        string kept = Directory.GetFiles(dir, "settings-size-*.json").SingleOrDefault() ?? "没有";
+        Is("设置文件坏了：一打开就在设置里说", lost.deskWin.IsVisible && lost.desk.Said.Contains(Path.GetFileName(kept)), lost.desk.Said);
+        Draw(Free1(lost.deskWin), 640, 780, "settings-broken");
+        File.Delete(kept);
         Sheet.Leaving = true;
+        lost.Shut();
         again.Shut();
         hub.Shut();
         File.Delete(Settings.Where);
@@ -776,7 +885,7 @@ static class Test {
     [STAThread] static int Main(string[] a) {
         dir = AppDomain.CurrentDomain.BaseDirectory; string half = a.Length > 0 ? a[0] : ""; var others = new Dictionary<string, Process>(); if (half == "") foreach (string x in new[] { "2", "3", "4", "5", "6" }) others[x] = Process.Start(new ProcessStartInfo(typeof(Test).Assembly.Location, x) { UseShellExecute = false }); /* 分几路同时跑，互相不共用文件 */
         log = new StreamWriter(Path.Combine(dir, "result" + half + ".txt"), false, new UTF8Encoding(false)); Native.SetProcessDPIAware(); SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        using (var raw = new Bitmap(Path.Combine(dir, "screen.png"))) using (var shot = raw.Clone(new Rectangle(0, 0, raw.Width, raw.Height), System.Drawing.Imaging.PixelFormat.Format24bppRgb)) if (half == "2") Part("整个程序", () => Whole(shot)); else if (half == "3") Part("后台回答", () => Behind(shot)); else if (half == "6") Part("拉窗口", () => Size(shot)); else if (half == "4") { Part("界面", () => Ui(shot)); Part("贴图", () => Paste(shot)); } else if (half == "5") { Part("换模型", () => Swap(shot)); Part("三家的格式和模型列表", Kinds); } else { Part("OpenAI 格式", Api); Part("Anthropic 格式", Anth); Part("余额", Purse); Part("图片", () => Pics(shot)); Part("历史", () => Store(shot)); Part("剧情", Tale); Part("小人", Figure); }
+        using (var raw = new Bitmap(Path.Combine(dir, "screen.png"))) using (var shot = raw.Clone(new Rectangle(0, 0, raw.Width, raw.Height), System.Drawing.Imaging.PixelFormat.Format24bppRgb)) if (half == "2") Part("整个程序", () => Whole(shot)); else if (half == "3") Part("后台回答", () => Behind(shot)); else if (half == "6") Part("拉窗口", () => Size(shot)); else if (half == "4") { Part("界面", () => Ui(shot)); Part("贴图", () => Paste(shot)); } else if (half == "5") { Part("换模型", () => Swap(shot)); Part("三家的格式和模型列表", Kinds); } else { Part("OpenAI 格式", Api); Part("Anthropic 格式", Anth); Part("余额", Purse); Part("图片", () => Pics(shot)); Part("历史", () => Store(shot)); Part("设置文件", Kept); Part("剧情", Tale); Part("小人", Figure); }
         if (half != "") { log.WriteLine("=" + bad + "/" + all); log.Close(); return bad; } foreach (var o in others) { o.Value.WaitForExit(); string f2 = Path.Combine(dir, "result" + o.Key + ".txt"); var rest = File.ReadAllLines(f2); File.Delete(f2); foreach (var x in rest) if (x.StartsWith("=")) { bad += int.Parse(x.Substring(1).Split('/')[0]); all += int.Parse(x.Split('/')[1]); } else log.WriteLine(x); if (!rest.Any(x => x.StartsWith("="))) Is("第 " + o.Key + " 路没跑完", false); }
         log.WriteLine(bad == 0 ? "全部通过：" + all : "没通过：" + bad + " / " + all); log.Close(); return bad;
     }

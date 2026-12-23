@@ -94,7 +94,8 @@ class Hub {
         bool ok = Hot(set.Mod, set.Vk);
         ShowPet();
         if (!ok || !set.Now.Ready || !boot && !set.Pet) OpenDesk();
-        if (!ok) desk.Tell("快捷键 " + SetView.KeyName(set.Mod, set.Vk) + " 被别的软件占用了，在下面换一个。", Look.Bad);
+        string say = set.Trouble + (ok ? "" : "快捷键 " + SetView.KeyName(set.Mod, set.Vk) + " 被别的软件占用了，在下面换一个。");
+        if (say.Length > 0) desk.Tell(say, Look.Bad);
     }
     public void Shut() {
         Native.UnregisterHotKey(hook.Handle, 1);

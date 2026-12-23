@@ -13,6 +13,8 @@ skin/
 
 # 个人设置和密钥
 settings.json
+settings.json.part
+settings-*.json
 history/
 .env
 .env.*

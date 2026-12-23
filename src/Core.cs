@@ -17,8 +17,6 @@ class UserError : Exception {
 }
 
 class Settings {
-    public List<Shop> Shops = new List<Shop>(); // 存了哪几家供应商
-    public int Using;                           // 正在用哪家
     public int Mod = 2, Vk = 0x78; // Ctrl+F9
     public bool Search = true, Whole = false, ShowThought = true; // Whole：默认带上整个屏幕；ShowThought：答案上面显示思考过程
     public bool Think = true; // 1.2.1 以前的“深度思考”开关，只用来认旧设置。现在每个模型各记各的
@@ -26,30 +24,72 @@ class Settings {
     public int Size = 1;
     public string Coin = "CNY"; // 金额用什么货币显示：CNY 或 USD
     public double Wide = 500, High = 640; public bool Tall; // 答案窗口多大；Tall：拉到和屏幕一样高
+    public int Using;                           // 正在用哪家
+    public List<Shop> Shops = new List<Shop>(); // 存了哪几家供应商。最长，写在文件最后
 
     public static string Where = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json");
+    [ScriptIgnore] public string Trouble = ""; // 设置文件读不出来时，要告诉用户的话
+    bool stuck;                                // 读不出来的文件还占着位置，没挪开之前不能存
     public static Settings Load() {
-        try {
-            var js = new JavaScriptSerializer();
-            string text = File.ReadAllText(Where, Encoding.UTF8);
-            var s = js.Deserialize<Settings>(text) ?? new Settings();
-            if (s.Shops.Count == 0) { // 1.1.2 以前只能存一家，直接写在最外面
-                var old = js.Deserialize<Shop>(text);
-                bool ours = old.Lock.Length == 0 && old.Url == "https://api.deepseek.com"; // 第一版替用户预填的，不是用户自己填的
-                if (old.Url.Length > 0 && !ours) s.Keep(old);
-            }
-            foreach (var p in s.Shops) {
-                p.Tidy();
-                if (p.Name == Shop.Google) p.Name = Shop.Call(p.Url); // 1.2.0 还不认得谷歌，名字是一串网址
-                if (!s.Think && p.Who == "deepseek") foreach (string m in p.Models) p.Choose(m, "off"); // 以前关掉了深度思考的，接着关
-            }
-            s.Think = true;
+        if (!File.Exists(Where)) return new Settings();
+        try { return Read(Text()); }
+        catch (Exception) { // 不管是哪里坏了，都先把原来的留好
+            var s = new Settings();
+            string kept = Aside();
+            s.stuck = kept == null;
+            s.Trouble = s.stuck
+                ? "settings.json 读不出来，也挪不开，可能正被别的软件打开着。关掉那个软件，再退出 Asking 重新打开。原来的内容没有动。"
+                : "settings.json 读不出来，已经原样改名成 " + kept + "，里面的东西一样没少。要找回来：退出 Asking，把它改好，名字改回 settings.json，再打开。也可以直接在这里重新填。";
             return s;
         }
-        catch (Exception) { return new Settings(); }
+    }
+    /// 正好被别的软件占着，就等一下再读。编码不对也算读不出来，不然中文会变成乱码存回去
+    static string Text() {
+        for (int i = 0; ; i++)
+            try { return File.ReadAllText(Where, new UTF8Encoding(false, true)); }
+            catch (IOException) { if (i == 4) throw; System.Threading.Thread.Sleep(100); }
+    }
+    static Settings Read(string text) {
+        var js = new JavaScriptSerializer();
+        var s = js.Deserialize<Settings>(text);
+        if (s.Shops.Count == 0) { // 1.1.2 以前只能存一家，直接写在最外面
+            var old = js.Deserialize<Shop>(text);
+            bool ours = old.Lock.Length == 0 && old.Url == "https://api.deepseek.com"; // 第一版替用户预填的，不是用户自己填的
+            if (old.Url.Length > 0 && !ours) s.Keep(old);
+        }
+        foreach (var p in s.Shops) {
+            if (new object[] { p.Name, p.Format, p.Url, p.Lock, p.Models, p.Model, p.Facts }.Contains(null) || p.Facts.ContainsValue(null))
+                throw new FormatException();
+            p.Tidy();
+            if (p.Name == Shop.Google) p.Name = Shop.Call(p.Url); // 1.2.0 还不认得谷歌，名字是一串网址
+            if (!s.Think && p.Who == "deepseek") foreach (string m in p.Models) p.Choose(m, "off"); // 以前关掉了深度思考的，接着关
+        }
+        s.Think = true;
+        // 自己动手改的，可能写过头
+        s.Size = Math.Max(0, Math.Min(2, s.Size));
+        s.Wide = Math.Max(Sizer.Narrow - Sheet.Edge * 2, s.Wide);
+        s.High = Math.Max(Sizer.Short - Sheet.Edge * 2, s.High);
+        return s;
+    }
+    /// 读不出来的文件原样改个名字，返回新名字。改不了就是 null
+    static string Aside() {
+        string name = Path.GetFileNameWithoutExtension(Where) + "-读不出来-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".json";
+        try { File.Move(Where, Path.Combine(Path.GetDirectoryName(Where), name)); return name; }
+        catch (IOException) { return null; } catch (UnauthorizedAccessException) { return null; }
     }
     public bool Save() {
-        try { File.WriteAllText(Where, new JavaScriptSerializer().Serialize(this), new UTF8Encoding(false)); return true; }
+        if (stuck && File.Exists(Where) && Aside() == null) return false;
+        stuck = false;
+        string text = Plain.Write(this), part = Where + ".part";
+        bool ok = Put(() => { // 写完整了才换上，中途断电也不会只剩半个
+            File.WriteAllText(part, text, new UTF8Encoding(false));
+            if (File.Exists(Where)) File.Replace(part, Where, null); else File.Move(part, Where);
+        }) || Put(() => File.WriteAllText(Where, text, new UTF8Encoding(false))); // 有的磁盘不让这样换，就直接写
+        Put(() => File.Delete(part));
+        return ok;
+    }
+    static bool Put(Action write) {
+        try { write(); return true; }
         catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
     }
     readonly Shop none = new Shop();
