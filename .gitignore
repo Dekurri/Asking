@@ -9,6 +9,7 @@ dist/
 
 # 个人设置和密钥
 settings.json
+history/
 .env
 .env.*
 !.env.example

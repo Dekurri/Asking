@@ -18,7 +18,8 @@ class UserError : Exception { public UserError(string m) : base(m) { } }
 class Settings {
     public string Format = "openai", Url = "", Model = "", Lock = ""; // Format：openai 或 anthropic
     public int Mod = 2, Vk = 0x78; // Ctrl+F9
-    public bool Search = true, OnlyCircled = false;
+    public bool Search = true, OnlyCircled = false, Think = true;
+    public bool Pet = true, PetMoved = false; public double PetX, PetY; // 桌面小人：显不显示、拖到了哪
     public int Size = 1;
     public double Wide = 500, High = 640;
 
@@ -56,6 +57,7 @@ class Turn {
     public string Question = "";
     public List<string> Pictures = new List<string>(); // data: 地址，按发送顺序
     public bool Whole;                                 // 第一张是整个屏幕
+    public bool Lost, Think;                           // Lost：从历史里找回来的，当时的图已经没有了；Think：回答时开着思考
     public List<Source> Sources = new List<Source>();
     public object Calls;                               // OpenAI 格式：接口要求原样带回去的搜索记录
     public ArrayList Raw = new ArrayList(), Blocks;    // Anthropic 格式：正在收的内容块；完整答完后，追问时原样带回去的
@@ -100,6 +102,9 @@ class Client {
     }
     public bool CanSearch { get { try { return set.Anthropic || DeepSeek(Address(set.Url, false)); } catch (UserError) { return false; } } }
 
+    /// 思考能不能由我们开关。还没填地址时先当能
+    public bool CanThink { get { try { return DeepSeek(Address(set.Url, set.Anthropic)); } catch (UserError) { return true; } } }
+
     static Dictionary<string, object> Map(params object[] kv) {
         var d = new Dictionary<string, object>(); for (int i = 0; i < kv.Length; i += 2) d[(string)kv[i]] = kv[i + 1]; return d;
     }
@@ -109,7 +114,7 @@ class Client {
     static long Num(object o, string k) { object v = Get(o, k); try { return v == null ? 0 : Convert.ToInt64(v); } catch (Exception) { return 0; } }
 
     static object Content(Turn t, bool anthropic) {
-        if (t.Pictures.Count == 0) return t.Question;
+        if (t.Pictures.Count == 0) return t.Lost ? "（当时附了屏幕的图，现在已经看不到了，只剩下面的文字。）\n" + t.Question : t.Question;
         string tell = !t.Whole ? "图是我在屏幕上圈出来的部分。"
             : t.Pictures.Count == 1 ? "图是我现在的整个屏幕。"
             : "第 1 张图是我现在的整个屏幕，橙色笔迹是我圈的；后面的图是圈住的部分，放大过。我问的多半是圈住的地方。";
@@ -121,14 +126,14 @@ class Client {
         return parts;
     }
 
-    static List<object> History(IList<Turn> talk, Turn now, bool anthropic, bool own) {
+    static List<object> History(IList<Turn> talk, Turn now, bool anthropic, bool own) { // 思考中途开关过，搜索和思考的记录就对不上了，只带文字
         var o = new List<object>();
         foreach (var t in talk) {
             o.Add(Map("role", "user", "content", Content(t, anthropic)));
             if (t == now) break; if (t.Answer.Length == 0) continue; // 上次出错了，没有回答
-            var a = Map("role", "assistant", "content", anthropic && t.Blocks != null ? (object)t.Blocks : t.Answer);
-            if (!anthropic && own && t.Calls != null) a["server_tool_calls"] = t.Calls;
-            if (!anthropic && own && t.Thought.Length > 0) a["reasoning_content"] = t.Thought;
+            var a = Map("role", "assistant", "content", anthropic && t.Blocks != null && t.Think == now.Think ? (object)t.Blocks : t.Answer);
+            if (!anthropic && own && t.Think == now.Think && t.Calls != null) a["server_tool_calls"] = t.Calls;
+            if (!anthropic && own && t.Think == now.Think && t.Thought.Length > 0) a["reasoning_content"] = t.Thought;
             o.Add(a);
         }
         return o;
@@ -137,11 +142,11 @@ class Client {
     public async Task Ask(IList<Turn> talk, bool search, Action<string> status, CancellationToken stop) {
         bool anthropic = set.Anthropic; Uri to = Address(set.Url, anthropic); bool own = DeepSeek(to); string key = set.GetKey(); var now = talk[talk.Count - 1];
         if (set.Model.Trim().Length == 0) throw new UserError("还没填模型名。");
-        search = search && (own || anthropic); now.Clear();
+        search = search && (own || anthropic); now.Clear(); now.Think = own && set.Think;
         string role = Role + "今天是 " + DateTime.Now.ToString("yyyy-MM-dd") + "。" + (search ? "需要最新消息，或者对事实没有十足把握时，就上网核实，能用图搜的也可以用图搜；看图就能确定的不用查。" : "你现在不能上网，拿不准的最新消息要说明。");
         var messages = History(talk, now, anthropic, own); var ask = Map("model", set.Model.Trim(), "messages", messages, "stream", true);
         if (anthropic) { ask["system"] = role; ask["max_tokens"] = 32000; } else { messages.Insert(0, Map("role", "system", "content", role)); ask["stream_options"] = Map("include_usage", true); }
-        if (own) ask["thinking"] = Map("type", "enabled"); // 准比快重要。DeepSeek 打开思考后，搜索也会变成能打开网页细看的那种
+        if (own) ask["thinking"] = Map("type", now.Think ? "enabled" : "disabled"); // DeepSeek 打开思考后，搜索也会变成能打开网页细看的那种。别家没有统一的写法，由服务商决定
         if (search) ask["tools"] = new object[] { anthropic && own ? Map("type", "deepseek_web_search", "name", "deepseek_web_search") : anthropic ? Map("type", "web_search_20250305", "name", "web_search", "max_uses", 5) : Map("type", "deepseek_web_search") };
         var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }; string note = ""; int rests = 0;
         while (true) {

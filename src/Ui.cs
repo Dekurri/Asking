@@ -30,6 +30,7 @@ static class Look {
 <Style x:Key='Dark' TargetType='ButtonBase' BasedOn='{StaticResource Chip}'><Setter Property='Background' Value='#23262D'/><Setter Property='BorderBrush' Value='#23262D'/><Setter Property='Foreground' Value='White'/><Setter Property='Padding' Value='16,5,16,6'/></Style>
 <Style x:Key='Pick' TargetType='RadioButton' BasedOn='{StaticResource Chip}'><Style.Triggers><Trigger Property='IsChecked' Value='True'><Setter Property='Background' Value='#23262D'/><Setter Property='BorderBrush' Value='#23262D'/><Setter Property='Foreground' Value='White'/></Trigger></Style.Triggers></Style>
 <Style x:Key='Plain' TargetType='ButtonBase'><Setter Property='Foreground' Value='#737986'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Border Background='Transparent' Padding='6,3,6,3'><ContentPresenter VerticalAlignment='Center' HorizontalAlignment='Center'/></Border></ControlTemplate></Setter.Value></Setter><Style.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter Property='Foreground' Value='#23262D'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter Property='Foreground' Value='#FF5C35'/></Trigger></Style.Triggers></Style>
+<Style x:Key='Item' TargetType='ButtonBase'><Setter Property='Foreground' Value='#23262D'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Border x:Name='b' CornerRadius='10' Background='Transparent' Padding='10,8,4,8'><ContentPresenter VerticalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='#F3F1EB'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='Background' Value='#F3F1EB'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Round' TargetType='ButtonBase'><Setter Property='Width' Value='36'/><Setter Property='Height' Value='36'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Grid><Ellipse x:Name='e' Fill='#FF5C35'/><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Grid><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='e' Property='Fill' Value='#E94A24'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='e' Property='Stroke' Value='#23262D'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Switch' TargetType='CheckBox'><Setter Property='Foreground' Value='#737986'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'><StackPanel Orientation='Horizontal' Background='Transparent'><ContentPresenter VerticalAlignment='Center' Margin='0,0,7,0'/><Border x:Name='b' Width='30' Height='17' CornerRadius='8.5' Background='#CFCCC4' VerticalAlignment='Center'><Ellipse x:Name='d' Width='13' Height='13' Fill='White' HorizontalAlignment='Left' Margin='2,0,2,0'/></Border></StackPanel>
  <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='b' Property='Background' Value='#23262D'/><Setter TargetName='d' Property='HorizontalAlignment' Value='Right'/><Setter Property='Foreground' Value='#23262D'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='Background' Value='#FF5C35'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.45'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
@@ -41,6 +42,11 @@ static class Look {
 
     public static TextBlock Text(string s, double size, Brush c) { return new TextBlock { Text = s, FontSize = size, Foreground = c, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }; }
     public static Button Button(string style, object content, Action click) { var b = new Button { Style = Get(style), Content = content, VerticalAlignment = VerticalAlignment.Center }; b.Click += delegate { click(); }; return b; }
+    /// 删东西的按钮：点一下先问，再点一下才算。鼠标移开就当没点过
+    public static Button Sure(string say, string ask, Action yes) {
+        bool armed = false; Button b = null; Action calm = () => { armed = false; b.Content = say; b.ClearValue(Control.ForegroundProperty); };
+        b = Button("Plain", say, () => { if (armed) { calm(); yes(); } else { armed = true; b.Content = ask; b.Foreground = Bad; } }); b.MouseLeave += delegate { calm(); }; return b;
+    }
     public static CheckBox Switch(string s, bool on) { return new CheckBox { Style = Get("Switch"), Content = s, FontSize = 13, IsChecked = on, VerticalAlignment = VerticalAlignment.Center }; }
     public static Path Icon(string data, double size) { return new Path { Data = Geometry.Parse(data), Stroke = Brushes.White, StrokeThickness = 2.2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Width = size, Height = size, Stretch = Stretch.Uniform }; }
     public const string Up = "M8,14 V2 M3,7 L8,2 L13,7";
@@ -53,10 +59,15 @@ static class Look {
         var d = b.LockBits(new System.Drawing.Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
         try { var s = BitmapSource.Create(b.Width, b.Height, 96, 96, PixelFormats.Bgr24, null, d.Scan0, d.Stride * b.Height, d.Stride); s.Freeze(); return s; } finally { b.UnlockBits(d); }
     }
-    /// 圈住的部分，做成一小块
+    /// 存下来的小图
+    public static ImageSource Open(string data) {
+        try { var s = new BitmapImage(); s.BeginInit(); s.CacheOption = BitmapCacheOption.OnLoad; s.StreamSource = new System.IO.MemoryStream(Convert.FromBase64String(data.Substring(data.IndexOf(',') + 1))); s.EndInit(); s.Freeze(); return s; }
+        catch (Exception) { return null; }
+    }
+    /// 圈住的部分，做成一小块。鼠标放上去看大的
     public static UIElement Thumb(ImageSource s, double high) {
         double w = Math.Max(30, Math.Min(150, s.Width / s.Height * (high - 2)));
-        return new Border { Height = high, Width = w + 2, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1.2), BorderBrush = Mark, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Background = new ImageBrush(s) { Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Left } };
+        return new Border { ToolTip = new Image { Source = s, MaxWidth = 520, MaxHeight = 400, StretchDirection = StretchDirection.DownOnly }, Height = high, Width = w + 2, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1.2), BorderBrush = Mark, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Background = new ImageBrush(s) { Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Left } };
     }
     public static bool Shift { get { return (Keyboard.Modifiers & ModifierKeys.Shift) != 0; } }
 }
@@ -205,15 +216,16 @@ class AskView : Grid {
 /// 答案小窗的内容
 class AnswerView : Grid {
     class Item { public Turn Turn; public RichTextBox Box; public StackPanel Below; public string Seen = ""; }
-    readonly List<Item> items = new List<Item>(); readonly StackPanel list = new StackPanel { Margin = new Thickness(20, 14, 14, 6) }; readonly ScrollViewer scroll; readonly TextBlock status, cost; readonly Button send, copy; readonly Settings set;
-    public readonly TextBox Input; public event Action<string> Ask; public event Action Stop, New, Close, Retry; public Action<string> Open = u => { }, Copied = t => { }; public Func<Turn, string> Cost = t => "";
+    readonly List<Item> items = new List<Item>(); readonly StackPanel list = new StackPanel { Margin = new Thickness(20, 14, 14, 6) }; readonly ScrollViewer scroll; readonly TextBlock status, cost, ghost; readonly Button send, copy; readonly Settings set;
+    public readonly TextBox Input; public event Action<string> Ask; public event Action Stop, New, Close, Retry, Old; public Action<string> Open = u => { }, Copied = t => { }; public Func<Turn, string> Cost = t => "";
     bool busy; public bool Busy { get { return busy; } }
 
     public AnswerView(Settings s) {
         set = s; RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); RowDefinitions.Add(new RowDefinition()); RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var cross = Look.Button("Plain", "×", () => { if (Close != null) Close(); }); cross.FontSize = 19; cross.ToolTip = "收起";
         var fresh = Look.Button("Plain", "新问题", () => { if (New != null) New(); }); fresh.FontSize = 13; fresh.ToolTip = "重新截一次屏幕再问";
-        var head = Look.Ends(Look.Text("问屏幕", 13, Look.Mute), Look.Row(fresh, cross)); head.Margin = new Thickness(20, 7, 8, 7);
+        var old = Look.Button("Plain", "历史", () => { if (Old != null) Old(); }); old.FontSize = 13; old.ToolTip = "以前问过的";
+        var head = Look.Ends(Look.Text("问屏幕", 13, Look.Mute), Look.Row(old, fresh, cross)); head.Margin = new Thickness(20, 7, 8, 7);
         Children.Add(Look.At(new Border { Child = head, BorderBrush = Look.Line, BorderThickness = new Thickness(0, 0, 0, 1), Background = Brushes.Transparent, Cursor = Cursors.SizeAll }, 0, 0));
         scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }; scroll.Resources.Add(typeof(ScrollBar), Look.Bar);
         scroll.PreviewMouseWheel += (o, e) => { scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * 0.6); e.Handled = true; }; Children.Add(Look.At(scroll, 1, 0));
@@ -221,7 +233,7 @@ class AnswerView : Grid {
         copy = Look.Button("Chip", "复制答案", () => { var t = Last; if (t == null || t.Answer.Length == 0) return; Copied(Prose.Plain(t.Answer)); copy.Content = "已复制"; }); copy.FontSize = 12.5; copy.MouseLeave += delegate { copy.Content = "复制答案"; };
         var left = new Grid(); left.Children.Add(status); left.Children.Add(cost); var foot = Look.Ends(left, copy); foot.Margin = new Thickness(20, 4, 20, 10); foot.MinHeight = 28; Children.Add(Look.At(foot, 2, 0));
         Input = new TextBox { FontSize = 14, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, CaretBrush = Look.Mark, VerticalContentAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxHeight = 100, MinHeight = 30, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxLength = 4000 }; Input.Resources.Add(typeof(ScrollBar), Look.Bar);
-        var ghost = Look.Text("接着问，它记得刚才那张图", 14, Look.B(0xFF9A9EA8)); ghost.IsHitTestVisible = false; ghost.Margin = new Thickness(3, 0, 0, 0); Input.TextChanged += delegate { ghost.Visibility = Input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; };
+        ghost = Look.Text(Near, 14, Look.B(0xFF9A9EA8)); ghost.IsHitTestVisible = false; ghost.Margin = new Thickness(3, 0, 0, 0); Input.TextChanged += delegate { ghost.Visibility = Input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; };
         Input.PreviewKeyDown += (o, e) => {
             if (e.Key == Key.Enter) { if (Look.Shift) { int at = Input.SelectionStart; Input.SelectedText = "\n"; Input.Select(at + 1, 0); } else if (!busy) Go(); e.Handled = true; }
             else if (e.Key == Key.Escape) { e.Handled = true; if (busy) Halt(); else if (Close != null) Close(); } };
@@ -229,10 +241,16 @@ class AnswerView : Grid {
         var field = new Grid(); field.Children.Add(ghost); field.Children.Add(Input); var line = Look.Ends(field, send); line.Margin = new Thickness(12, 6, 7, 6);
         Children.Add(Look.At(new Border { Child = line, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Look.Line, Background = Brushes.White, Margin = new Thickness(16, 0, 16, 16) }, 3, 0)); Working(false, "");
     }
+    const string Near = "接着问，它记得刚才那张图", Far = "接着问，它只记得文字，看不到当时的图";
+    /// 打开以前的对话
+    public void Load(Record r, IList<Turn> talk) {
+        Reset(); ghost.Text = Far; for (int i = 0; i < talk.Count; i++) { Begin(talk[i], i > 0 ? null : r.Pictures.Select(Look.Open).Where(p => p != null)); Finish(null); } scroll.UpdateLayout(); scroll.ScrollToTop();
+    }
+    public string Hint { get { return ghost.Text; } } public void Tell(string s) { cost.Text = s; }
     void Halt() { if (Stop != null) Stop(); }
     public Turn Last { get { return items.Count == 0 ? null : items[items.Count - 1].Turn; } }
     public void Go() { string s = Input.Text.Trim(); if (s.Length == 0 || busy) return; Input.Text = ""; if (Ask != null) Ask(s); }
-    public void Reset() { items.Clear(); list.Children.Clear(); Working(false, ""); }
+    public void Reset() { ghost.Text = Near; Input.Text = ""; items.Clear(); list.Children.Clear(); Working(false, ""); }
     public void Begin(Turn t, IEnumerable<ImageSource> crops) {
         var q = new DockPanel(); foreach (var c in (crops ?? new ImageSource[0]).Take(3)) q.Children.Add(Look.Thumb(c, 32)); q.Children.Add(Look.Text(t.Question, Look.Sizes[set.Size], Look.Ink));
         list.Children.Add(new Border { Child = q, Background = Look.Soft, CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, items.Count == 0 ? 0 : 14, 6, 12) });
@@ -266,10 +284,43 @@ class AnswerView : Grid {
     public void Wipe() { if (items.Count == 0) return; var i = items[items.Count - 1]; i.Below.Children.Clear(); i.Box.Document.Blocks.Clear(); i.Box.Visibility = Visibility.Visible; i.Seen = ""; }
 }
 
+/// 历史记录，和答案在同一个小窗里
+class PastView : Grid {
+    readonly StackPanel list = new StackPanel { Margin = new Thickness(10, 8, 6, 8) }; readonly ScrollViewer scroll; readonly TextBlock none; readonly Button back, clear;
+    public event Action Back, Close; public event Action<Record> Open, Gone; // Gone：删一条；null 是全部
+    public PastView() {
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); RowDefinitions.Add(new RowDefinition()); RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var cross = Look.Button("Plain", "×", () => { if (Close != null) Close(); }); cross.FontSize = 19; cross.ToolTip = "收起"; back = Look.Button("Plain", "‹ 返回", () => { if (Back != null) Back(); }); back.FontSize = 13;
+        clear = Look.Sure("全部清空", "真的全部清空？", () => { if (Gone != null) Gone(null); }); clear.FontSize = 13; back.Margin = new Thickness(-6, 0, 8, 0);
+        var head = Look.Ends(Look.Row(back, Look.Text("历史", 13, Look.Mute)), Look.Row(clear, cross)); head.Margin = new Thickness(20, 7, 8, 7);
+        Children.Add(Look.At(new Border { Child = head, BorderBrush = Look.Line, BorderThickness = new Thickness(0, 0, 0, 1), Background = Brushes.Transparent, Cursor = Cursors.SizeAll }, 0, 0));
+        scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }; scroll.Resources.Add(typeof(ScrollBar), Look.Bar); Children.Add(Look.At(scroll, 1, 0));
+        none = Look.Text("", 14, Look.Mute); none.HorizontalAlignment = HorizontalAlignment.Center; Children.Add(Look.At(none, 1, 0));
+        var foot = Look.Text("加密存在这台电脑上，最多留最近 " + Past.Most + " 次。", 12.5, Look.Mute); foot.Margin = new Thickness(20, 8, 20, 14); Children.Add(Look.At(foot, 2, 0)); Fill(null, false);
+    }
+    /// all：null 表示还在读
+    public void Fill(IList<Record> all, bool canBack) {
+        list.Children.Clear(); back.Visibility = canBack ? Visibility.Visible : Visibility.Collapsed; clear.Visibility = all != null && all.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        none.Text = all == null ? "正在读…" : all.Count == 0 ? "还没有记录" : ""; if (all == null) return;
+        foreach (var x in all) {
+            var r = x; Button item = null; var del = Look.Sure("×", "删掉？", () => { list.Children.Remove(item); if (list.Children.Count == 0) { none.Text = "还没有记录"; clear.Visibility = Visibility.Collapsed; } if (Gone != null) Gone(r); }); del.FontSize = 14; del.ToolTip = "删掉这一条"; DockPanel.SetDock(del, Dock.Right);
+            var row = new DockPanel(); row.Children.Add(del); var pic = r.Pictures.Select(Look.Open).FirstOrDefault(p => p != null);
+            var hold = new Grid { Width = 72, Margin = new Thickness(0, 0, 12, 0) }; if (pic != null) hold.Children.Add(new Border { Height = 44, CornerRadius = new CornerRadius(7), Background = new ImageBrush(pic) { Stretch = Stretch.UniformToFill }, BorderBrush = Look.Line, BorderThickness = new Thickness(1) });
+            else hold.Children.Add(new Border { Height = 44, CornerRadius = new CornerRadius(7), Background = Look.Soft, Child = new TextBlock { Text = "整屏", FontSize = 12, Foreground = Look.Mute, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } }); row.Children.Add(hold);
+            var q = Look.Text(Regex.Replace(r.Turns[0].Question, @"\s+", " "), 14, Look.Ink); q.TextWrapping = TextWrapping.NoWrap; q.TextTrimming = TextTrimming.CharacterEllipsis;
+            var when = Look.Text(Past.Day(r.Local, DateTime.Now) + (r.Turns.Count > 1 ? "　问了 " + r.Turns.Count + " 次" : ""), 12, Look.Mute); when.Margin = new Thickness(0, 4, 0, 0);
+            var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center }; words.Children.Add(q); words.Children.Add(when); row.Children.Add(words);
+            item = new Button { Style = Look.Get("Item"), Content = row }; item.Click += (o, e) => { if (e.OriginalSource == item && Open != null) Open(r); }; list.Children.Add(item);
+        }
+        scroll.ScrollToTop();
+    }
+    public int Count { get { return list.Children.Count; } }
+}
+
 /// 设置页的内容
 class SetView : StackPanel {
-    readonly Settings set; readonly TextBlock say, keySay; readonly TextBox url, model, hot; readonly PasswordBox key; readonly RadioButton open, anth; readonly RadioButton[] size = new RadioButton[3]; readonly CheckBox web, only; bool filling; string asked = "";
-    public Func<System.Threading.Tasks.Task<string>> Try; public Func<int, int, bool> Hotkey = (m, v) => true; public event Action Close, Quit;
+    readonly Settings set; readonly TextBlock say, keySay; readonly TextBox url, model, hot; readonly PasswordBox key; readonly RadioButton open, anth; readonly RadioButton[] size = new RadioButton[3]; readonly CheckBox web, only, think, pet; readonly TextBlock thinkSay; bool filling; string asked = "";
+    public Func<System.Threading.Tasks.Task<string>> Try; public Func<int, int, bool> Hotkey = (m, v) => true; public event Action Close, Quit, Pet;
 
     static Grid Field(string name, UIElement e) {
         var g = new Grid { Margin = new Thickness(0, 0, 0, 11), MinHeight = 34 }; g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) }); g.ColumnDefinitions.Add(new ColumnDefinition());
@@ -298,15 +349,20 @@ class SetView : StackPanel {
         hot.PreviewKeyDown += (o, e) => { e.Handled = true; Pressed(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers); };
         web = Look.Switch("联网搜索", true); web.Margin = new Thickness(0, 0, 26, 0); only = Look.Switch("只发圈里的", false); web.Click += delegate { set.Search = web.IsChecked == true; set.Save(); }; only.Click += delegate { set.OnlyCircled = only.IsChecked == true; set.Save(); };
         Children.Add(Field("默认打开", Look.Row(web, only)));
+        think = Look.Switch("", true); think.Margin = new Thickness(-7, 0, 12, 0); thinkSay = Look.Text("", 12.5, Look.Mute); think.Click += delegate { set.Think = think.IsChecked == true; set.Save(); }; Children.Add(Field("思考", Look.Row(think, thinkSay)));
+        pet = Look.Switch("", true); pet.Margin = new Thickness(-7, 0, 12, 0); pet.Click += delegate { set.Pet = pet.IsChecked == true; set.Save(); if (Pet != null) Pet(); }; Children.Add(Field("桌面小人", Look.Row(pet, Look.Text("短按看答案，长按提问，拖动挪位置，右键出菜单", 12.5, Look.Mute))));
         for (int i = 0; i < 3; i++) { int n = i; size[i] = Pick("size", new[] { "小", "中", "大" }[i], () => { if (filling) return; set.Size = n; set.Save(); }); } Children.Add(Field("文字大小", Look.Row(size)));
         var quit = Look.Button("Plain", "退出程序", () => { if (Quit != null) Quit(); }); quit.FontSize = 12.5; quit.Margin = new Thickness(0, 0, -6, 0); var foot = Look.Text("关掉这个窗口后，程序还在右下角。", 12.5, Look.Mute); foot.Margin = new Thickness(10, 0, 0, 0); Children.Add(Look.Ends(foot, quit)); Fill();
     }
     public void Tell(string s, Brush c) { say.Text = s; say.Foreground = c; }
     public string Said { get { return say.Text; } }
     public void Fill() {
-        filling = true; url.Text = set.Url; model.Text = set.Model; key.Password = set.GetKey(); hot.Text = KeyName(set.Mod, set.Vk); web.IsChecked = set.Search; only.IsChecked = set.OnlyCircled; size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true;
+        filling = true; url.Text = set.Url; model.Text = set.Model; key.Password = set.GetKey(); hot.Text = KeyName(set.Mod, set.Vk); web.IsChecked = set.Search; only.IsChecked = set.OnlyCircled; think.IsChecked = set.Think; pet.IsChecked = set.Pet; Know(); size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true;
         anth.IsChecked = set.Anthropic; open.IsChecked = !set.Anthropic; filling = false;
     }
+    /// 思考开关对现在的接口有没有用
+    void Know() { bool can = new Client(set).CanThink; think.IsEnabled = can; thinkSay.Text = can ? "先想清楚再回答，更准；关掉更快，但容易认错" : "这家接口的思考由服务商决定，这里管不了"; }
+    public CheckBox Think { get { return think; } } public string ThinkSaid { get { return thinkSay.Text; } } // 自测用
     /// 存下来，有问题就说哪里不对
     public string Store() {
         bool a = anth.IsChecked == true; Uri to; try { to = Client.Address(url.Text, a); } catch (UserError e) { return e.Message; }
@@ -314,7 +370,7 @@ class SetView : StackPanel {
         string old = ""; try { old = Client.Address(set.Url, set.Anthropic).Host; } catch (UserError) { }
         if (old.Length > 0 && old != to.Host && asked != to.Host && key.Password.Length > 0 && key.Password == set.GetKey()) { asked = to.Host; key.Password = ""; return "接口换了一家，Key 要重新填。"; } // 不把这家的 Key 发给别家
         set.Format = a ? "anthropic" : "openai"; set.Url = url.Text.Trim(); set.Model = model.Text.Trim(); try { set.SetKey(key.Password.Trim()); } catch (Exception) { return "Key 加密失败，没有保存。"; }
-        return set.Save() ? null : "存不了设置，看看程序所在的文件夹能不能写。";
+        Know(); return set.Save() ? null : "存不了设置，看看程序所在的文件夹能不能写。";
     }
     public void Enter(string u, string m, string k) { url.Text = u; model.Text = m; key.Password = k; } public string KeyBox { get { return key.Password; } } public RadioButton Anth { get { return anth; } } // 自测用
     public void Pressed(Key k, ModifierKeys mod) {

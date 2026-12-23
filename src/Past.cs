@@ -1,0 +1,57 @@
+// 历史记录。一次对话一个文件，用 Windows 账号加密，放在程序旁边的 history 里。只存文字和圈住的小图，不存整个屏幕。
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+
+/// 存下来的一问一答
+class Said {
+    public string Question = "", Answer = "", Note = ""; public List<Source> Sources = new List<Source>(); public List<string> Words = new List<string>(); public int ByPicture, Opened;
+    public static Said From(Turn t) { return new Said { Question = t.Question, Answer = t.Answer, Note = t.Note, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture, Opened = t.Opened }; }
+    public Turn Back(bool lost) { var t = new Turn { Question = Question, Note = Note, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost }; t.Add(Answer); return t; }
+}
+
+/// 一次对话
+class Record {
+    public string Id = ""; public long When; // 最后一次问答的时间，UTC
+    public List<string> Pictures = new List<string>(); public List<Said> Turns = new List<Said>(); // Pictures：圈住的小图，data: 地址
+    [ScriptIgnore] public DateTime Local { get { return new DateTime(When, DateTimeKind.Utc).ToLocalTime(); } }
+    /// 找回对话。当时的图没有存，要告诉模型看不到了
+    public List<Turn> Talk() { return Turns.Select((s, i) => s.Back(i == 0)).ToList(); }
+}
+
+static class Past {
+    public const int Most = 200; public static string Where = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "history");
+    static JavaScriptSerializer Js() { return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }; }
+    static string At(string id) { return Path.Combine(Where, id + ".dat"); }
+    static FileInfo[] Files() { var d = new DirectoryInfo(Where); return d.Exists ? d.GetFiles("*.dat") : new FileInfo[0]; }
+
+    /// 存一次对话，追问后会再存一遍。存不了就返回 false
+    public static bool Save(Record r) {
+        try {
+            if (r.Id.Length == 0) r.Id = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            Directory.CreateDirectory(Where); string to = At(r.Id), part = to + ".part";
+            File.WriteAllBytes(part, ProtectedData.Protect(Encoding.UTF8.GetBytes(Js().Serialize(r)), null, DataProtectionScope.CurrentUser)); File.Delete(to); File.Move(part, to); // 写完整了才换上
+            foreach (var f in Files().OrderByDescending(f => f.LastWriteTimeUtc).ThenByDescending(f => f.Name).Skip(Most)) f.Delete(); return true;
+        } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; } catch (CryptographicException) { return false; }
+    }
+    /// 最近的在前。读不了的跳过
+    public static List<Record> Load() {
+        var o = new List<Record>(); var js = Js();
+        foreach (var f in Files()) try {
+            var r = js.Deserialize<Record>(Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(f.FullName), null, DataProtectionScope.CurrentUser)));
+            if (r != null && r.Turns.Count > 0) { r.Id = Path.GetFileNameWithoutExtension(f.Name); o.Add(r); }
+        } catch (Exception) { }
+        return o.OrderByDescending(r => r.When).ToList();
+    }
+    /// 删一条，或者（null）全部。删不掉就返回 false
+    public static bool Delete(Record r) {
+        try { if (r != null) File.Delete(At(r.Id)); else foreach (var f in Files()) f.Delete(); return true; } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
+    }
+    public static string Day(DateTime t, DateTime now) {
+        string at = " " + t.ToString("HH:mm"); if (t.Date == now.Date) return "今天" + at; if (t.Date == now.Date.AddDays(-1)) return "昨天" + at; return t.ToString(t.Year == now.Year ? "M月d日" : "yyyy年M月d日") + at;
+    }
+}

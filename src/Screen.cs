@@ -1,4 +1,4 @@
-// 截屏，以及把圈画变成要发的图。截图只在内存里，不存盘。这里的坐标都是屏幕像素。
+// 截屏，以及把圈画变成要发的图。截图只在内存里；存进历史的只有圈住的小图。这里的坐标都是屏幕像素。
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -15,6 +15,11 @@ static class Native {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
+    /// 点它也不抢走别的窗口的焦点，也不出现在 Alt+Tab 里
+    public static void Quiet(IntPtr h) { SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x08000000 | 0x80); }
+    public static void OnTop(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x13); }
     [DllImport("dwmapi.dll")] public static extern int DwmFlush();
 }
 
@@ -80,7 +85,12 @@ static class Pictures {
         }
         return o;
     }
-    public static string Encode(Bitmap b, double k) {
+    /// 存进历史的小图：只有圈住的部分，缩小
+    public static List<string> Small(Bitmap shot, IList<IList<PointF>> marks) {
+        return Marks.Regions(marks, shot.Size).Take(3).Select(r => { using (var c = shot.Clone(r, shot.PixelFormat)) return Encode(c, Math.Min(1, 640.0 / Math.Max(c.Width, c.Height)), 0); }).ToList();
+    }
+    /// heavy：PNG 超过这么大就换成 JPEG
+    public static string Encode(Bitmap b, double k, int heavy = Heavy) {
         Bitmap s = null;
         try {
             if (k != 1) {
@@ -88,7 +98,7 @@ static class Pictures {
                 using (var g = Graphics.FromImage(s)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.DrawImage(b, new Rectangle(Point.Empty, s.Size)); }
             }
             using (var m = new MemoryStream()) {
-                (s ?? b).Save(m, ImageFormat.Png); if (m.Length <= Heavy) return "data:image/png;base64," + Convert.ToBase64String(m.ToArray());
+                (s ?? b).Save(m, ImageFormat.Png); if (m.Length <= heavy) return "data:image/png;base64," + Convert.ToBase64String(m.ToArray());
                 m.SetLength(0); // 照片、游戏画面存成 PNG 太大，换 JPEG
                 using (var q = new EncoderParameters(1)) { q.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 90L); (s ?? b).Save(m, ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg"), q); }
                 return "data:image/jpeg;base64," + Convert.ToBase64String(m.ToArray());
