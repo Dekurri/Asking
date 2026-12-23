@@ -21,6 +21,7 @@ class Settings {
     public bool Search = true, OnlyCircled = false, Think = true;
     public bool Pet = true, PetMoved = false; public double PetX, PetY; // 桌面小人：显不显示、拖到了哪
     public int Size = 1;
+    public string Coin = "CNY"; // 金额用什么货币显示：CNY 或 USD
     public double Wide = 500, High = 640;
 
     public static string Where = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json");
@@ -333,14 +334,26 @@ class Client {
         return Links((cites as ArrayList ?? new ArrayList()).Cast<object>().Select(a => Get(a, "url_citation")), found);
     }
 
-    /// 这次大概花了多少。只知道 DeepSeek 的价：2026-12 官网，每百万 token 美元，周一到周五 UTC 1–4 点、6–10 点是高峰，平时半价
+    /// 这次大概花了多少。只知道 DeepSeek 的价：2026-12 官网，每百万 token，人民币和美元各有一份价，周一到周五 UTC 1–4 点、6–10 点是高峰，平时半价
     public string Cost(Turn t) { return Cost(t, DateTime.UtcNow); }
     public string Cost(Turn t, DateTime utc) {
         if (t.In + t.Out == 0) return "";
-        bool known = DeepSeek(Address(set.Url, set.Anthropic)) && set.Model.Trim() == "deepseek-flash"; if (!known) return "用了 " + (t.In + t.Out).ToString("N0") + " 个 token";
-        bool peak = utc.DayOfWeek != DayOfWeek.Saturday && utc.DayOfWeek != DayOfWeek.Sunday && (utc.Hour >= 1 && utc.Hour < 4 || utc.Hour >= 6 && utc.Hour < 10);
-        double usd = ((t.In - t.Hit) * 0.3 + t.Hit * 0.006 + t.Out * 1.2) / 1e6 * (peak ? 1 : 0.5);
-        return usd < 0.0001 ? "本次不到 $0.0001" : "本次约 $" + usd.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture);
+        string m = set.Model.Trim(); bool known = DeepSeek(Address(set.Url, set.Anthropic)) && (m == "deepseek-flash" || m == "deepseek-v4-flash" || m == "deepseek-v4-flash-vision-exp"); if (!known) return "用了 " + (t.In + t.Out).ToString("N0") + " 个 token"; // 后两个是旧名字，按同样的价算
+        bool peak = utc.DayOfWeek != DayOfWeek.Saturday && utc.DayOfWeek != DayOfWeek.Sunday && (utc.Hour >= 1 && utc.Hour < 4 || utc.Hour >= 6 && utc.Hour < 10), usd = set.Coin == "USD";
+        double sum = ((t.In - t.Hit) * (usd ? 0.3 : 2) + t.Hit * (usd ? 0.006 : 0.04) + t.Out * (usd ? 1.2 : 8)) / 1e6 * (peak ? 1 : 0.5);
+        return sum < 0.0001 ? "本次不到 " + Money.Show(0.0001, set.Coin, 4) : "本次约 " + Money.Show(sum, set.Coin, 4);
+    }
+
+    public Func<Uri, Uri> Purse = Money.Where;
+    /// 账户还剩多少，按货币分。这家查不了、没查到，都返回 null：余额是附带的，不该影响答案
+    public async Task<Dictionary<string, double>> Left() {
+        try {
+            Uri from = Purse(Address(set.Url, set.Anthropic)); string key = set.GetKey(); if (from == null || key.Length == 0) return null;
+            using (var limit = new CancellationTokenSource(Math.Min(Patience, 10000))) using (var req = new HttpRequestMessage(HttpMethod.Get, from)) {
+                req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
+                using (var res = await http.SendAsync(req, limit.Token).ConfigureAwait(false)) return (int)res.StatusCode != 200 ? null : Money.Read(from, Parse(new JavaScriptSerializer(), await res.Content.ReadAsStringAsync().ConfigureAwait(false)));
+            }
+        } catch (Exception) { return null; }
     }
 
     /// 设置里的测试：给它看一张写着数字的小图。返回给用户看的话

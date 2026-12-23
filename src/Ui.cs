@@ -230,7 +230,7 @@ class AnswerView : Grid {
         Children.Add(Look.At(new Border { Child = head, BorderBrush = Look.Line, BorderThickness = new Thickness(0, 0, 0, 1), Background = Brushes.Transparent, Cursor = Cursors.SizeAll }, 0, 0));
         scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }; scroll.Resources.Add(typeof(ScrollBar), Look.Bar);
         scroll.PreviewMouseWheel += (o, e) => { scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * 0.6); e.Handled = true; }; Children.Add(Look.At(scroll, 1, 0));
-        status = Look.Text("", 12.5, Look.Mute); cost = Look.Text("", 12.5, Look.Mute); status.TextWrapping = TextWrapping.NoWrap; status.TextTrimming = TextTrimming.CharacterEllipsis;
+        status = Look.Text("", 12.5, Look.Mute); cost = Look.Text("", 12.5, Look.Mute); status.TextWrapping = TextWrapping.NoWrap; status.TextTrimming = cost.TextTrimming = TextTrimming.CharacterEllipsis; cost.TextWrapping = TextWrapping.NoWrap;
         copy = Look.Button("Chip", "复制答案", () => { var t = Last; if (t == null || t.Answer.Length == 0) return; Copied(Prose.Plain(t.Answer)); copy.Content = "已复制"; }); copy.FontSize = 12.5; copy.MouseLeave += delegate { copy.Content = "复制答案"; };
         var left = new Grid(); left.Children.Add(status); left.Children.Add(cost); var foot = Look.Ends(left, copy); foot.Margin = new Thickness(20, 4, 20, 10); foot.MinHeight = 28; Children.Add(Look.At(foot, 2, 0));
         Input = new TextBox { FontSize = 14, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, CaretBrush = Look.Mark, VerticalContentAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxHeight = 100, MinHeight = 30, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxLength = 4000 }; Input.Resources.Add(typeof(ScrollBar), Look.Bar);
@@ -247,7 +247,9 @@ class AnswerView : Grid {
     public void Load(Record r, IList<Turn> talk) {
         Reset(); ghost.Text = Far; for (int i = 0; i < talk.Count; i++) { Begin(talk[i], i > 0 ? null : r.Pictures.Select(Look.Open).Where(p => p != null)); Finish(null); } scroll.UpdateLayout(); scroll.ScrollToTop();
     }
-    public string Hint { get { return ghost.Text; } } public void Tell(string s) { cost.Text = s; }
+    public string Hint { get { return ghost.Text; } } public void Tell(string s) { cost.Text = s; } public string Told { get { return cost.Text; } }
+    /// 接在花费后面：账户还剩多少
+    public void Left(string s, string tip) { cost.Text += (cost.Text.Length > 0 ? "　" : "") + s; cost.ToolTip = tip; }
     void Halt() { if (Stop != null) Stop(); }
     public Turn Last { get { return items.Count == 0 ? null : items[items.Count - 1].Turn; } }
     public void Go() { string s = Input.Text.Trim(); if (s.Length == 0 || busy) return; Input.Text = ""; if (Ask != null) Ask(s); }
@@ -260,7 +262,7 @@ class AnswerView : Grid {
     }
     public void Working(bool on, string say) {
         busy = on; status.Text = say; status.Visibility = on ? Visibility.Visible : Visibility.Collapsed; cost.Visibility = on ? Visibility.Collapsed : Visibility.Visible; copy.Visibility = !on && Last != null && Last.Answer.Length > 0 ? Visibility.Visible : Visibility.Hidden;
-        send.Content = on ? (object)new Rectangle { Width = 10, Height = 10, RadiusX = 2, RadiusY = 2, Fill = Brushes.White } : Look.Icon(Look.Up, 13); send.ToolTip = on ? "停下" : null; if (!on) cost.Text = Last == null ? "" : Cost(Last);
+        send.Content = on ? (object)new Rectangle { Width = 10, Height = 10, RadiusX = 2, RadiusY = 2, Fill = Brushes.White } : Look.Icon(Look.Up, 13); send.ToolTip = on ? "停下" : null; if (!on) cost.ToolTip = null; if (!on) cost.Text = Last == null ? "" : Cost(Last);
     }
     /// 把新收到的字画出来。本来就在最底下时才跟着往下滚
     public void Refresh() {
@@ -320,7 +322,7 @@ class PastView : Grid {
 
 /// 设置页的内容
 class SetView : StackPanel {
-    readonly Settings set; readonly TextBlock say, keySay; readonly TextBox url, model, hot; readonly PasswordBox key; readonly RadioButton open, anth; readonly RadioButton[] size = new RadioButton[3]; readonly CheckBox web, only, think, pet; readonly TextBlock thinkSay; bool filling; string asked = "";
+    readonly Settings set; readonly TextBlock say, keySay; readonly TextBox url, model, hot; readonly PasswordBox key; readonly RadioButton open, anth; readonly RadioButton[] size = new RadioButton[3], coin = new RadioButton[2]; readonly CheckBox web, only, think, pet; readonly TextBlock thinkSay; bool filling; string asked = "";
     public Func<System.Threading.Tasks.Task<string>> Try; public Func<int, int, bool> Hotkey = (m, v) => true; public event Action Close, Quit, Pet;
 
     static Grid Field(string name, UIElement e) {
@@ -353,17 +355,18 @@ class SetView : StackPanel {
         think = Look.Switch("", true); think.Margin = new Thickness(-7, 0, 12, 0); thinkSay = Look.Text("", 12.5, Look.Mute); think.Click += delegate { set.Think = think.IsChecked == true; set.Save(); }; Children.Add(Field("思考", Look.Row(think, thinkSay)));
         pet = Look.Switch("", true); pet.Margin = new Thickness(-7, 0, 12, 0); pet.Click += delegate { set.Pet = pet.IsChecked == true; set.Save(); if (Pet != null) Pet(); }; Children.Add(Field("桌面小人", Look.Row(pet, Look.Text("点一下提问，拖动挪位置，右键出菜单", 12.5, Look.Mute))));
         for (int i = 0; i < 3; i++) { int n = i; size[i] = Pick("size", new[] { "小", "中", "大" }[i], () => { if (filling) return; set.Size = n; set.Save(); }); } Children.Add(Field("文字大小", Look.Row(size)));
+        for (int i = 0; i < 2; i++) { string c = new[] { "CNY", "USD" }[i]; coin[i] = Pick("coin", new[] { "人民币", "美元" }[i], () => { if (filling) return; set.Coin = c; set.Save(); }); } Children.Add(Field("金额显示", Look.Row(coin)));
         var quit = Look.Button("Plain", "退出程序", () => { if (Quit != null) Quit(); }); quit.FontSize = 12.5; quit.Margin = new Thickness(0, 0, -6, 0); var foot = Look.Text("关掉这个窗口后，程序还在右下角。", 12.5, Look.Mute); foot.Margin = new Thickness(10, 0, 0, 0); Children.Add(Look.Ends(foot, quit)); Fill();
     }
     public void Tell(string s, Brush c) { say.Text = s; say.Foreground = c; }
     public string Said { get { return say.Text; } }
     public void Fill() {
-        filling = true; url.Text = set.Url; model.Text = set.Model; key.Password = set.GetKey(); hot.Text = KeyName(set.Mod, set.Vk); web.IsChecked = set.Search; only.IsChecked = set.OnlyCircled; think.IsChecked = set.Think; pet.IsChecked = set.Pet; Know(); size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true;
+        filling = true; url.Text = set.Url; model.Text = set.Model; key.Password = set.GetKey(); hot.Text = KeyName(set.Mod, set.Vk); web.IsChecked = set.Search; only.IsChecked = set.OnlyCircled; think.IsChecked = set.Think; pet.IsChecked = set.Pet; Know(); size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true; coin[set.Coin == "USD" ? 1 : 0].IsChecked = true;
         anth.IsChecked = set.Anthropic; open.IsChecked = !set.Anthropic; filling = false;
     }
     /// 思考开关对现在的接口有没有用
     void Know() { bool can = new Client(set).CanThink; think.IsEnabled = can; thinkSay.Text = can ? "先想清楚再回答，更准；关掉更快，但容易认错" : "这家接口的思考由服务商决定，这里管不了"; }
-    public CheckBox Think { get { return think; } } public string ThinkSaid { get { return thinkSay.Text; } } // 自测用
+    public CheckBox Think { get { return think; } } public RadioButton[] Coin { get { return coin; } } public string ThinkSaid { get { return thinkSay.Text; } } // 自测用
     /// 存下来，有问题就说哪里不对
     public string Store() {
         bool a = anth.IsChecked == true; Uri to; try { to = Client.Address(url.Text, a); } catch (UserError e) { return e.Message; }

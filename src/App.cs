@@ -123,7 +123,11 @@ class Hub {
         doing = now.Pictures.Count > 0 ? "正在看…" : "正在想…"; answer.Working(true, doing); since.Restart(); paint.Start();
         try { await Task.Run(() => client.Ask(turns, webNow, s => { if (job == mine) doing = s; }, mine.Token)); }
         catch (OperationCanceledException) { now.Note = "停下了。"; } catch (UserError e) { error = e.Message; } catch (Exception e) { error = "出错了：" + e.Message; }
-        if (job != mine) return; paint.Stop(); job = null; answer.Finish(error); Keep();
+        if (job != mine) return; paint.Stop(); job = null; answer.Finish(error); Keep(); if (error == null) Purse(now);
+    }
+    /// 答完了，看看账户还剩多少。查到时已经在问别的，就不写了
+    async void Purse(Turn t) {
+        var left = await Task.Run(() => client.Left()); if (left == null || answer.Busy || answer.Last != t) return; string tip; answer.Left(Money.Say(left, set.Coin, out tip), tip);
     }
 }
 
