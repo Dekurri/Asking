@@ -39,6 +39,7 @@ class Settings {
                 bool ours = old.Lock.Length == 0 && old.Url == "https://api.deepseek.com"; // 第一版替用户预填的，不是用户自己填的
                 if (old.Url.Length > 0 && !ours) s.Keep(old);
             }
+            foreach (var p in s.Shops) if (p.Name == Shop.Google) p.Name = Shop.Call(p.Url); // 1.2.0 还不认得谷歌，名字是一串网址
             return s;
         }
         catch (Exception) { return new Settings(); }
@@ -97,6 +98,7 @@ class Shop {
         }
         catch (Exception) { return ""; }
     }
+    public const string Google = "generativelanguage.googleapis.com";
     /// 没起名字时，按地址叫一个
     public static string Call(string url) {
         Uri u;
@@ -106,6 +108,7 @@ class Shop {
             case "api.moonshot.cn": case "api.moonshot.ai": return "Kimi";
             case "api.openai.com": return "OpenAI";
             case "api.anthropic.com": return "Anthropic";
+            case Google: return "Gemini";
         }
         return u.IsLoopback ? "本机" : Regex.Replace(u.Host, @"^(api|www)\.", "");
     }
@@ -309,18 +312,23 @@ class Client {
                         Finish(now, end); now.Note = (note + " " + now.Note).Trim(); return;
                     }
                     string why = "";
-                    bool full = false, broke = code == 402;
+                    bool full = false, broke = code == 402, stranger = false, away = false;
                     try {
                         var all = Parse(js, await res.Content.ReadAsStringAsync().ConfigureAwait(false));
                         why = Clean(Get(all, "error"), key);
                         full = (code == 400 || code == 413 || code == 422) && Says(all, TooLong);
-                        broke = broke || code >= 400 && code < 500 && Says(all, Broke);
+                        // 谷歌的“超出额度”和欠费说法一样，但多半是免费额度或频率到了，等等就好；真没钱时它回 402
+                        broke = broke || code >= 400 && code < 500 && Says(all, Broke) && Str(Get(all, "error"), "status") != "RESOURCE_EXHAUSTED";
+                        stranger = code == 400 && Says(all, Stranger);
+                        away = (code == 400 || code == 403) && Says(all, Away);
                     } catch (Exception) { }
                     stop.ThrowIfCancellationRequested(); var before = talk.Where(t => t != now && t.Answer.Length > 0).ToList();
                     if (broke) {
                         shop.Owes = true;
                         throw new UserError(who + "余额不够了（" + code + "）。去充值，或者换一家接着用" + why, true);
                     }
+                    if (away) throw new UserError(who + "不支持你现在所在的地区（" + code + "）" + why, true);
+                    if (stranger) throw new UserError(Unknown(code, who) + why, true);
                     if (full) { // 去掉搜索也没用。Anthropic 格式会把留给回答的长度也算进去，先少留一点试试
                         if (anthropic && rests == 0 && (int)ask["max_tokens"] > 4096) { ask["max_tokens"] = 4096; continue; }
                         throw new UserError(before.Count > 0 ? Long : "这次问的内容太长，模型装不下。删短一点再问。");
@@ -351,6 +359,12 @@ class Client {
     static readonly Regex Broke = new Regex(
         @"(?i)insufficient[ _]?(account )?(balance|quota|credits?|funds)|exceeded_current_quota|exceeded your current quota|credit balance is too low|arrearage|余额不足|余额不够|欠费"
     );
+    /// 是不是在说 Key 不对。一般用 401，谷歌用 400
+    static readonly Regex Stranger = new Regex(
+        @"(?i)api[ _]?key (is )?(not valid|invalid|expired|not found)|(valid|invalid|incorrect) api[ _]?key|api_key_invalid|invalid authorization"
+    );
+    /// 是不是在说这个地区用不了
+    static readonly Regex Away = new Regex(@"(?i)location is not supported|unsupported_country|(country|region)[^.]{0,30} not supported");
     static bool Says(object all, Regex what) {
         object e = Get(all, "error");
         return what.IsMatch(
@@ -358,7 +372,7 @@ class Client {
     }
     /// seen：前面带图的问题答上来过，那就多半不是看不了图
     static string Explain(int code, string who, bool pictures, bool seen) {
-        if (code == 401 || code == 403) return who + "不认这个 Key（" + code + "），去设置里看一下。";
+        if (code == 401 || code == 403) return Unknown(code, who);
         if (code == 404) return who + "说找不到，检查接口格式、地址和模型名（404）";
         if (code == 413) return "图太大，接口不收（413）。框小一点，关掉“整个屏幕”试试。";
         if (code == 429) return "问得太快或额度不够（429），等一会儿再试。";
@@ -366,6 +380,7 @@ class Client {
             return (seen ? "接口没收下，可能是聊得太长，或者中途换的模型看不了图（" : "接口没收下，这个模型可能看不了图（") + code + "）";
         return code >= 500 ? who + "那边出错了（" + code + "），等一会儿再试。" : who + "出错了（" + code + "）";
     }
+    static string Unknown(int code, string who) { return who + "不认这个 Key（" + code + "），去设置里看一下。"; }
     /// 接口自己说的原因，截短，并去掉可能带出来的 Key
     static string Clean(object e, string key) {
         string s = Regex.Replace(e as string ?? Str(e, "message"), "\\s+", " ").Trim(); if (key.Length > 0) s = s.Replace(key, "***");
@@ -418,7 +433,10 @@ class Client {
         return await read.ConfigureAwait(false);
     }
     static Dictionary<string, object> Parse(JavaScriptSerializer js, string s) {
-        try { return js.Deserialize<Dictionary<string, object>>(s); } catch (Exception) { return null; }
+        try {
+            if (s.TrimStart().StartsWith("[")) return js.Deserialize<List<Dictionary<string, object>>>(s).FirstOrDefault(); // 谷歌报错时外面多包一层
+            return js.Deserialize<Dictionary<string, object>>(s);
+        } catch (Exception) { return null; }
     }
 
     /// 上网的一步：搜词、用图搜、打开网页、在网页里找

@@ -28,7 +28,7 @@
 
 需要最新信息时可以联网搜索，答案里附上来源链接。
 
-接口有两种格式可选：OpenAI 兼容和 Anthropic 兼容。地址填服务商给的 Base URL，模型要能看图。
+接口有两种格式可选：OpenAI 兼容和 Anthropic 兼容。地址填服务商给的 Base URL，模型要能看图。谷歌 Gemini 选 OpenAI 兼容，地址填 `https://generativelanguage.googleapis.com/v1beta/openai`，目前不能联网搜索。
 
 ### 换供应商和模型
 
