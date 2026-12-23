@@ -29,3 +29,4 @@ tmp/
 Thumbs.db
 Desktop.ini
 .DS_Store
+test/out/

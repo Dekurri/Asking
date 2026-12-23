@@ -1,0 +1,325 @@
+// 界面。每个窗口的内容都是单独的控件，自测时不用真的弹窗，也能操作和画出来看。
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using GdiBitmap = System.Drawing.Bitmap;
+using PointF = System.Drawing.PointF;
+
+static class Look {
+    public static Brush B(uint c) { var b = new SolidColorBrush(Color.FromArgb((byte)(c >> 24), (byte)(c >> 16), (byte)(c >> 8), (byte)c)); b.Freeze(); return b; }
+    public static readonly Brush Ink = B(0xFF23262D), Mute = B(0xFF737986), Line = B(0xFFE4E2DC), Panel = B(0xFFFDFCF9), Soft = B(0xFFF3F1EB), Mark = B(0xFFFF5C35), Good = B(0xFF2C8A5B), Bad = B(0xFFC03A1C), Link = B(0xFF2B5FA8);
+    public static readonly FontFamily Font = new FontFamily("Microsoft YaHei UI, Segoe UI");
+    public static TextFormattingMode Mode = TextFormattingMode.Ideal; // 100% 缩放时换成 Display，小字更锐
+    public static readonly double[] Sizes = { 13, 14.5, 17 };
+
+    static readonly ResourceDictionary all = (ResourceDictionary)XamlReader.Parse(@"<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+<Style x:Key='Chip' TargetType='ButtonBase'><Setter Property='Background' Value='White'/><Setter Property='Foreground' Value='#23262D'/><Setter Property='BorderBrush' Value='#E4E2DC'/><Setter Property='Padding' Value='12,4,12,5'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/>
+ <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Border x:Name='b' CornerRadius='14' BorderThickness='1' BorderBrush='{TemplateBinding BorderBrush}' Background='{TemplateBinding Background}' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+ <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='#23262D'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='#FF5C35'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.45'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key='Dark' TargetType='ButtonBase' BasedOn='{StaticResource Chip}'><Setter Property='Background' Value='#23262D'/><Setter Property='BorderBrush' Value='#23262D'/><Setter Property='Foreground' Value='White'/><Setter Property='Padding' Value='16,5,16,6'/></Style>
+<Style x:Key='Pick' TargetType='RadioButton' BasedOn='{StaticResource Chip}'><Style.Triggers><Trigger Property='IsChecked' Value='True'><Setter Property='Background' Value='#23262D'/><Setter Property='BorderBrush' Value='#23262D'/><Setter Property='Foreground' Value='White'/></Trigger></Style.Triggers></Style>
+<Style x:Key='Plain' TargetType='ButtonBase'><Setter Property='Foreground' Value='#737986'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Border Background='Transparent' Padding='6,3,6,3'><ContentPresenter VerticalAlignment='Center' HorizontalAlignment='Center'/></Border></ControlTemplate></Setter.Value></Setter><Style.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter Property='Foreground' Value='#23262D'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter Property='Foreground' Value='#FF5C35'/></Trigger></Style.Triggers></Style>
+<Style x:Key='Round' TargetType='ButtonBase'><Setter Property='Width' Value='36'/><Setter Property='Height' Value='36'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Grid><Ellipse x:Name='e' Fill='#FF5C35'/><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Grid><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='e' Property='Fill' Value='#E94A24'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='e' Property='Stroke' Value='#23262D'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key='Switch' TargetType='CheckBox'><Setter Property='Foreground' Value='#737986'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'><StackPanel Orientation='Horizontal' Background='Transparent'><ContentPresenter VerticalAlignment='Center' Margin='0,0,7,0'/><Border x:Name='b' Width='30' Height='17' CornerRadius='8.5' Background='#CFCCC4' VerticalAlignment='Center'><Ellipse x:Name='d' Width='13' Height='13' Fill='White' HorizontalAlignment='Left' Margin='2,0,2,0'/></Border></StackPanel>
+ <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='b' Property='Background' Value='#23262D'/><Setter TargetName='d' Property='HorizontalAlignment' Value='Right'/><Setter Property='Foreground' Value='#23262D'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='Background' Value='#FF5C35'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.45'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key='Box' TargetType='Control'><Setter Property='Height' Value='34'/><Setter Property='Foreground' Value='#23262D'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Control'><Border x:Name='b' CornerRadius='8' BorderThickness='1' BorderBrush='#E4E2DC' Background='White' Padding='10,0,10,0'><ScrollViewer x:Name='PART_ContentHost' VerticalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='#FF5C35'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style TargetType='ScrollBar'><Setter Property='Width' Value='8'/><Setter Property='MinWidth' Value='8'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'><Track x:Name='PART_Track' IsDirectionReversed='True'><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'><Border CornerRadius='3' Margin='1,0,1,0' Background='#33000000'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></ControlTemplate></Setter.Value></Setter></Style>
+</ResourceDictionary>");
+    public static Style Get(string k) { return (Style)all[k]; }
+    public static Style Bar { get { return (Style)all[typeof(ScrollBar)]; } }
+
+    public static TextBlock Text(string s, double size, Brush c) { return new TextBlock { Text = s, FontSize = size, Foreground = c, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap }; }
+    public static Button Button(string style, object content, Action click) { var b = new Button { Style = Get(style), Content = content, VerticalAlignment = VerticalAlignment.Center }; b.Click += delegate { click(); }; return b; }
+    public static CheckBox Switch(string s, bool on) { return new CheckBox { Style = Get("Switch"), Content = s, FontSize = 13, IsChecked = on, VerticalAlignment = VerticalAlignment.Center }; }
+    public static Path Icon(string data, double size) { return new Path { Data = Geometry.Parse(data), Stroke = Brushes.White, StrokeThickness = 2.2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Width = size, Height = size, Stretch = Stretch.Uniform }; }
+    public const string Up = "M8,14 V2 M3,7 L8,2 L13,7";
+    public static T At<T>(T e, int row, int col) where T : UIElement { Grid.SetRow(e, row); Grid.SetColumn(e, col); return e; }
+    public static StackPanel Row(params UIElement[] a) { var p = new StackPanel { Orientation = Orientation.Horizontal }; foreach (var e in a) p.Children.Add(e); return p; }
+    /// 右边的东西靠右
+    public static DockPanel Ends(UIElement left, UIElement right) { var d = new DockPanel { LastChildFill = true }; DockPanel.SetDock(right, Dock.Right); d.Children.Add(right); d.Children.Add(left); return d; }
+
+    public static BitmapSource Source(GdiBitmap b) {
+        var d = b.LockBits(new System.Drawing.Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        try { var s = BitmapSource.Create(b.Width, b.Height, 96, 96, PixelFormats.Bgr24, null, d.Scan0, d.Stride * b.Height, d.Stride); s.Freeze(); return s; } finally { b.UnlockBits(d); }
+    }
+    /// 圈住的部分，做成一小块
+    public static UIElement Thumb(ImageSource s, double high) {
+        double w = Math.Max(30, Math.Min(150, s.Width / s.Height * (high - 2)));
+        return new Border { Height = high, Width = w + 2, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1.2), BorderBrush = Mark, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Background = new ImageBrush(s) { Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Left } };
+    }
+    public static bool Shift { get { return (Keyboard.Modifiers & ModifierKeys.Shift) != 0; } }
+}
+
+/// 圆角、带影子的窗口。影子画在单独一层，不然字会发虚
+class Sheet : Window {
+    public const double Edge = 22; public static bool Leaving; // 平时关窗口只是收起来
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e) { base.OnClosing(e); if (!Leaving) { e.Cancel = true; Hide(); } }
+    public static Grid Frame(UIElement body) {
+        var g = new Grid { SnapsToDevicePixels = true, UseLayoutRounding = true };
+        g.Children.Add(new Border { Margin = new Thickness(Edge), CornerRadius = new CornerRadius(18), Background = Look.Panel, Effect = new DropShadowEffect { BlurRadius = 26, ShadowDepth = 6, Direction = 270, Opacity = 0.3 } });
+        g.Children.Add(new Border { Margin = new Thickness(Edge), CornerRadius = new CornerRadius(18), BorderThickness = new Thickness(1), BorderBrush = Look.B(0x14000000), Background = Look.Panel, Child = body });
+        TextElement.SetFontFamily(g, Look.Font); TextElement.SetForeground(g, Look.Ink); TextOptions.SetTextFormattingMode(g, Look.Mode);
+        return g;
+    }
+    public Sheet(UIElement body, string title) {
+        Title = title; WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; Content = Frame(body);
+    }
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { base.OnMouseLeftButtonDown(e); if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch (InvalidOperationException) { } }
+}
+
+/// 简单的排版：加粗、标题、列表、代码、链接。接口偶尔还是会用这些记号
+static class Prose {
+    static readonly Regex Bits = new Regex(@"\*\*(?=\S)(.+?)(?<=\S)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https?://[^\s)]+)\)");
+    public static void Fill(FlowDocument d, string text, double size, Action<string> open) {
+        d.Blocks.Clear(); bool code = false; Paragraph box = null, last = null;
+        foreach (string raw in text.Replace("\r", "").Trim().Split('\n')) {
+            string s = raw.TrimEnd();
+            if (Regex.IsMatch(s, @"^\s*```")) { code = !code; box = last = null; continue; }
+            if (code) {
+                if (box == null) d.Blocks.Add(box = new Paragraph { FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"), FontSize = size - 1, Background = Look.Soft, Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 2, 0, 9) });
+                else box.Inlines.Add(new LineBreak());
+                box.Inlines.Add(new Run(s)); continue;
+            }
+            if (s.Trim().Length == 0) { last = null; continue; }
+            if (Regex.IsMatch(s, @"^\s*([-*_])(\s*\1){2,}\s*$")) continue; // 分隔线
+            var p = new Paragraph { Margin = new Thickness(0, 0, 0, 8), LineHeight = size * 1.62 }; var m = Regex.Match(s, @"^\s*#{1,6}\s+(.+?)\s*#*$"); var li = Regex.Match(s, @"^(\s*)([-*•]|\d+[.、)])\s+(.+)$");
+            if (m.Success) { p.FontWeight = FontWeights.Bold; Inline(p, m.Groups[1].Value.Replace("**", ""), size, open); }
+            else if (li.Success) {
+                bool dot = "-*•".Contains(li.Groups[2].Value); double left = size * 1.5 + Math.Min(3, li.Groups[1].Length / 2) * size;
+                p.Margin = new Thickness(left, 0, 0, 5); p.TextIndent = -size * 1.3; p.Inlines.Add(new Run(dot ? "•　" : li.Groups[2].Value + " ")); Inline(p, li.Groups[3].Value, size, open);
+            } else if (last != null) { last.Inlines.Add(new LineBreak()); Inline(last, s, size, open); continue; }
+            else { Inline(p, s, size, open); last = p; }
+            if (m.Success || li.Success) last = null;
+            d.Blocks.Add(p);
+        }
+    }
+    static void Inline(Paragraph p, string s, double size, Action<string> open) {
+        int at = 0;
+        foreach (Match m in Bits.Matches(s)) {
+            if (m.Index > at) p.Inlines.Add(new Run(s.Substring(at, m.Index - at)));
+            if (m.Groups[1].Success) p.Inlines.Add(new Run(m.Groups[1].Value.Replace("`", "")) { FontWeight = FontWeights.Bold });
+            else if (m.Groups[2].Success) p.Inlines.Add(new Run(m.Groups[2].Value) { FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"), Background = Look.Soft });
+            else { string url = m.Groups[4].Value; p.Inlines.Add(LinkTo(m.Groups[3].Value, url, open)); }
+            at = m.Index + m.Length;
+        }
+        if (at < s.Length) p.Inlines.Add(new Run(s.Substring(at)));
+    }
+    public static Hyperlink LinkTo(string text, string url, Action<string> open) {
+        var h = new Hyperlink(new Run(text)) { Foreground = Look.Link, TextDecorations = null, ToolTip = url, Cursor = Cursors.Hand }; h.Click += delegate { open(url); }; return h;
+    }
+    public static string Plain(string s) { return Regex.Replace(Regex.Replace(s, @"\*\*(?=\S)(.+?)(?<=\S)\*\*", "$1"), @"(?m)^\s*#{1,6}\s+", "").Trim(); }
+}
+
+/// 定住的画面 + 圈画 + 输入框
+class AskView : Grid {
+    public readonly GdiBitmap Shot; public readonly List<IList<PointF>> Strokes = new List<IList<PointF>>();
+    public readonly TextBox Input; public readonly CheckBox Only, Web; public readonly StackPanel Thumbs = new StackPanel { Orientation = Orientation.Horizontal }; public readonly Border Panel;
+    public event Action<string> Send; public event Action Cancel;
+    readonly double scale; readonly BitmapSource image; readonly Canvas ink = new Canvas(); readonly Path dim = new Path { Fill = Look.B(0x75131B26) }; readonly TextBlock tip, keys; readonly TranslateTransform shift = new TranslateTransform();
+    Polyline line; List<PointF> stroke; bool inkLast; Point? grab;
+
+    /// scale：一个界面单位等于几个屏幕像素
+    public AskView(GdiBitmap shot, double scale, Settings set) {
+        Shot = shot; this.scale = scale; image = Look.Source(shot); Width = shot.Width / scale; Height = shot.Height / scale; ClipToBounds = true; Background = Brushes.Black; Cursor = Cursors.Pen;
+        TextElement.SetFontFamily(this, Look.Font); TextElement.SetForeground(this, Look.Ink); TextOptions.SetTextFormattingMode(this, Look.Mode); UseLayoutRounding = true;
+        var pic = new Image { Source = image, Width = Width, Height = Height, Stretch = Stretch.Fill }; RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.NearestNeighbor);
+        Children.Add(pic); Children.Add(dim); Children.Add(ink);
+        tip = Look.Text(global::Shot.Blank(shot) ? "画面是一片纯色，可能没截到。游戏请改成“无边框窗口”再试" : "按住鼠标随手圈出想问的地方，也可以不圈直接问", 13, Brushes.White); tip.HorizontalAlignment = HorizontalAlignment.Center; tip.VerticalAlignment = VerticalAlignment.Top; tip.Margin = new Thickness(0, 16, 0, 0);
+        keys = Look.Text("", 13, Brushes.White); keys.HorizontalAlignment = HorizontalAlignment.Center; keys.VerticalAlignment = VerticalAlignment.Bottom; keys.Margin = new Thickness(0, 0, 0, 16);
+        foreach (var t in new[] { tip, keys }) { t.IsHitTestVisible = false; t.Effect = new DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.7 }; Children.Add(t); }
+
+        Input = new TextBox { FontSize = 17, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, CaretBrush = Look.Mark, VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 38, MaxHeight = 130, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Cursor = Cursors.IBeam, MaxLength = 4000 };
+        Input.Resources.Add(typeof(ScrollBar), Look.Bar); Input.TextChanged += delegate { inkLast = false; }; PreviewKeyDown += Keys;
+        Only = Look.Switch("只发圈里的", set.OnlyCircled); Only.Margin = new Thickness(0, 0, 18, 0); bool can = new Client(set).CanSearch; Web = Look.Switch("联网搜索", can && set.Search); Web.IsEnabled = can; if (!can) { Web.ToolTip = "只有 DeepSeek 的接口能联网搜索"; ToolTipService.SetShowOnDisabled(Web, true); } Web.Margin = new Thickness(0, 0, 14, 0);
+        var chips = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (string c in new[] { "解释一下", "总结", "怎么解决" }) { string word = c; var b = Look.Button("Chip", c, () => Go(word)); b.FontSize = 13; b.Margin = new Thickness(0, 0, 8, 0); chips.Children.Add(b); }
+        var bottom = Look.Ends(chips, Look.Row(Only, Web, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null)))); bottom.Margin = new Thickness(0, 12, 0, 0);
+        var top = new DockPanel(); Thumbs.VerticalAlignment = VerticalAlignment.Center; top.Children.Add(Thumbs);
+        var ghost = Look.Text("想问什么？", 17, Look.B(0xFF9A9EA8)); ghost.IsHitTestVisible = false; ghost.Margin = new Thickness(3, 0, 0, 0); Input.TextChanged += delegate { ghost.Visibility = Input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; };
+        var field = new Grid(); field.Children.Add(ghost); field.Children.Add(Input); top.Children.Add(field);
+        var body = new StackPanel { Margin = new Thickness(18, 14, 16, 14) }; body.Children.Add(top); body.Children.Add(bottom);
+        Panel = new Border { Child = Sheet.Frame(body), Width = Math.Min(784, Width - 20), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, Math.Min(70, Height / 12)), RenderTransform = shift, Cursor = Cursors.Arrow };
+        Children.Add(Panel); Refresh();
+        // 输入框挡住要圈的地方时，按着它的空白处可以挪开
+        Panel.MouseLeftButtonDown += (o, e) => { grab = e.GetPosition(this); Panel.CaptureMouse(); e.Handled = true; };
+        Panel.MouseMove += (o, e) => { if (grab == null) return; var p = e.GetPosition(this); shift.X += p.X - grab.Value.X; shift.Y += p.Y - grab.Value.Y; grab = p; };
+        Panel.MouseLeftButtonUp += (o, e) => { grab = null; Panel.ReleaseMouseCapture(); e.Handled = true; };
+        MouseLeftButtonDown += (o, e) => { CaptureMouse(); Down(e.GetPosition(this)); };
+        MouseMove += (o, e) => { if (stroke != null) Drag(e.GetPosition(this)); };
+        MouseLeftButtonUp += (o, e) => { ReleaseMouseCapture(); Up(); };
+        LostMouseCapture += delegate { Up(); };
+    }
+    PointF Pixel(Point p) { return new PointF((float)Math.Max(0, Math.Min(Shot.Width - 1, p.X * scale)), (float)Math.Max(0, Math.Min(Shot.Height - 1, p.Y * scale))); }
+    public void Down(Point p) {
+        stroke = new List<PointF> { Pixel(p) }; line = new Polyline { Stroke = Look.Mark, StrokeThickness = 3.5, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, IsHitTestVisible = false };
+        line.Points.Add(p); ink.Children.Add(line); Panel.Opacity = 0.35;
+    }
+    public void Drag(Point p) { var q = Pixel(p); stroke.Add(q); line.Points.Add(new Point(q.X / scale, q.Y / scale)); }
+    public void Up() {
+        if (stroke == null) return; var s = stroke; stroke = null; Panel.Opacity = 1;
+        if (Marks.Tiny(s)) ink.Children.Remove(line); else { Strokes.Add(s); inkLast = true; }
+        Refresh(); Input.Focus();
+    }
+    public bool Undo() {
+        if (Strokes.Count == 0) return false; Strokes.RemoveAt(Strokes.Count - 1); ink.Children.RemoveAt(ink.Children.Count - 1); inkLast = Strokes.Count > 0; Refresh(); return true;
+    }
+    void Refresh() {
+        Geometry g = new RectangleGeometry(new Rect(0, 0, Width, Height));
+        foreach (var s in Strokes) {
+            Geometry hole;
+            if (Marks.Closed(s)) { var f = new PathFigure(new Point(s[0].X / scale, s[0].Y / scale), new PathSegment[] { new PolyLineSegment(s.Skip(1).Select(p => new Point(p.X / scale, p.Y / scale)), false) }, true); hole = new PathGeometry(new[] { f }, FillRule.Nonzero, null); }
+            else { var r = Marks.Region(s, Shot.Size); hole = new RectangleGeometry(new Rect(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale), 8, 8); }
+            g = Geometry.Combine(g, hole, GeometryCombineMode.Exclude, null);
+        }
+        g.Freeze(); dim.Data = g; Thumbs.Children.Clear();
+        foreach (var c in Crops().Take(3)) Thumbs.Children.Add(Look.Thumb(c, 36));
+        bool any = Strokes.Count > 0; Thumbs.Visibility = Only.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        keys.Text = "Enter 发送" + (any ? "　　Ctrl+Z 撤销一笔" : "") + "　　Esc 退出，什么都不发";
+    }
+    public List<ImageSource> Crops() { return Marks.Regions(Strokes, Shot.Size).Take(4).Select(r => { var c = new CroppedBitmap(image, new Int32Rect(r.X, r.Y, r.Width, r.Height)); c.Freeze(); return (ImageSource)c; }).ToList(); }
+    /// 按键。输入法正在选字时，Enter 和 Esc 归输入法，不会走到这里
+    void Keys(object o, KeyEventArgs e) {
+        if (e.Key == Key.Enter && !(Keyboard.FocusedElement is Button)) { if (Look.Shift) { int at = Input.SelectionStart; Input.SelectedText = "\n"; Input.Select(at + 1, 0); } else Go(null); e.Handled = true; }
+        else if (e.Key == Key.Escape) { e.Handled = true; Quit(); }
+        else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && (inkLast || Input.Text.Length == 0)) e.Handled = Undo();
+    }
+    public void Quit() { if (Cancel != null) Cancel(); }
+    /// word：点了哪个常用问题。已经打了字的话，一起带上
+    public void Go(string word) {
+        string s = Input.Text.Trim(); if (word != null) s = s.Length == 0 ? word : word + "：" + s;
+        if (s.Length == 0) { Input.Focus(); return; } if (Send != null) Send(s);
+    }
+}
+
+/// 答案小窗的内容
+class AnswerView : Grid {
+    class Item { public Turn Turn; public RichTextBox Box; public StackPanel Below; public string Seen = ""; }
+    readonly List<Item> items = new List<Item>(); readonly StackPanel list = new StackPanel { Margin = new Thickness(20, 14, 14, 6) }; readonly ScrollViewer scroll; readonly TextBlock status, cost; readonly Button send, copy; readonly Settings set;
+    public readonly TextBox Input; public event Action<string> Ask; public event Action Stop, New, Close, Retry; public Action<string> Open = u => { }, Copied = t => { }; public Func<Turn, string> Cost = t => "";
+    bool busy; public bool Busy { get { return busy; } }
+
+    public AnswerView(Settings s) {
+        set = s; RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); RowDefinitions.Add(new RowDefinition()); RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var cross = Look.Button("Plain", "×", () => { if (Close != null) Close(); }); cross.FontSize = 19; cross.ToolTip = "收起";
+        var fresh = Look.Button("Plain", "新问题", () => { if (New != null) New(); }); fresh.FontSize = 13; fresh.ToolTip = "重新截一次屏幕再问";
+        var head = Look.Ends(Look.Text("问屏幕", 13, Look.Mute), Look.Row(fresh, cross)); head.Margin = new Thickness(20, 7, 8, 7);
+        Children.Add(Look.At(new Border { Child = head, BorderBrush = Look.Line, BorderThickness = new Thickness(0, 0, 0, 1), Background = Brushes.Transparent, Cursor = Cursors.SizeAll }, 0, 0));
+        scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }; scroll.Resources.Add(typeof(ScrollBar), Look.Bar);
+        scroll.PreviewMouseWheel += (o, e) => { scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * 0.6); e.Handled = true; }; Children.Add(Look.At(scroll, 1, 0));
+        status = Look.Text("", 12.5, Look.Mute); cost = Look.Text("", 12.5, Look.Mute); status.TextWrapping = TextWrapping.NoWrap; status.TextTrimming = TextTrimming.CharacterEllipsis;
+        copy = Look.Button("Chip", "复制答案", () => { var t = Last; if (t == null || t.Answer.Length == 0) return; Copied(Prose.Plain(t.Answer)); copy.Content = "已复制"; }); copy.FontSize = 12.5; copy.MouseLeave += delegate { copy.Content = "复制答案"; };
+        var left = new Grid(); left.Children.Add(status); left.Children.Add(cost); var foot = Look.Ends(left, copy); foot.Margin = new Thickness(20, 4, 20, 10); foot.MinHeight = 28; Children.Add(Look.At(foot, 2, 0));
+        Input = new TextBox { FontSize = 14, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, CaretBrush = Look.Mark, VerticalContentAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxHeight = 100, MinHeight = 30, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxLength = 4000 }; Input.Resources.Add(typeof(ScrollBar), Look.Bar);
+        var ghost = Look.Text("接着问，它记得刚才那张图", 14, Look.B(0xFF9A9EA8)); ghost.IsHitTestVisible = false; ghost.Margin = new Thickness(3, 0, 0, 0); Input.TextChanged += delegate { ghost.Visibility = Input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; };
+        Input.PreviewKeyDown += (o, e) => {
+            if (e.Key == Key.Enter) { if (Look.Shift) { int at = Input.SelectionStart; Input.SelectedText = "\n"; Input.Select(at + 1, 0); } else if (!busy) Go(); e.Handled = true; }
+            else if (e.Key == Key.Escape) { e.Handled = true; if (busy) Halt(); else if (Close != null) Close(); } };
+        send = Look.Button("Round", null, () => { if (busy) Halt(); else Go(); }); send.Width = send.Height = 30; send.VerticalAlignment = VerticalAlignment.Bottom;
+        var field = new Grid(); field.Children.Add(ghost); field.Children.Add(Input); var line = Look.Ends(field, send); line.Margin = new Thickness(12, 6, 7, 6);
+        Children.Add(Look.At(new Border { Child = line, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Look.Line, Background = Brushes.White, Margin = new Thickness(16, 0, 16, 16) }, 3, 0)); Working(false, "");
+    }
+    void Halt() { if (Stop != null) Stop(); }
+    public Turn Last { get { return items.Count == 0 ? null : items[items.Count - 1].Turn; } }
+    public void Go() { string s = Input.Text.Trim(); if (s.Length == 0 || busy) return; Input.Text = ""; if (Ask != null) Ask(s); }
+    public void Reset() { items.Clear(); list.Children.Clear(); Working(false, ""); }
+    public void Begin(Turn t, IEnumerable<ImageSource> crops) {
+        var q = new DockPanel(); foreach (var c in (crops ?? new ImageSource[0]).Take(3)) q.Children.Add(Look.Thumb(c, 32)); q.Children.Add(Look.Text(t.Question, Look.Sizes[set.Size], Look.Ink));
+        list.Children.Add(new Border { Child = q, Background = Look.Soft, CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, items.Count == 0 ? 0 : 14, 6, 12) });
+        var box = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, Padding = new Thickness(0), VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, FontSize = Look.Sizes[set.Size], FontFamily = Look.Font, FocusVisualStyle = null, Margin = new Thickness(-5, 0, -5, 0) };
+        box.Document.PagePadding = new Thickness(0); box.Document.Blocks.Clear(); var below = new StackPanel(); list.Children.Add(box); list.Children.Add(below); items.Add(new Item { Turn = t, Box = box, Below = below }); scroll.ScrollToEnd();
+    }
+    public void Working(bool on, string say) {
+        busy = on; status.Text = say; status.Visibility = on ? Visibility.Visible : Visibility.Collapsed; cost.Visibility = on ? Visibility.Collapsed : Visibility.Visible; copy.Visibility = !on && Last != null && Last.Answer.Length > 0 ? Visibility.Visible : Visibility.Hidden;
+        send.Content = on ? (object)new Rectangle { Width = 10, Height = 10, RadiusX = 2, RadiusY = 2, Fill = Brushes.White } : Look.Icon(Look.Up, 13); send.ToolTip = on ? "停下" : null; if (!on) cost.Text = Last == null ? "" : Cost(Last);
+    }
+    /// 把新收到的字画出来。本来就在最底下时才跟着往下滚
+    public void Refresh() {
+        if (items.Count == 0) return; var i = items[items.Count - 1]; string s = i.Turn.Answer; if (s == i.Seen) return;
+        bool end = scroll.VerticalOffset >= scroll.ScrollableHeight - 4; i.Seen = s; Prose.Fill(i.Box.Document, s, Look.Sizes[set.Size], Open); if (end) scroll.ScrollToEnd();
+    }
+    /// 说完了、停下了或者出错了
+    public void Finish(string error) {
+        Refresh(); if (items.Count == 0) return; var i = items[items.Count - 1]; i.Below.Children.Clear(); i.Box.Visibility = i.Turn.Answer.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (error != null) {
+            var t = Look.Text(error, 13.5, Look.Bad); t.Margin = new Thickness(0, 2, 0, 8); i.Below.Children.Add(t);
+            var b = Look.Button("Chip", "再试一次", () => { if (!busy && Retry != null) Retry(); }); b.FontSize = 12.5; b.HorizontalAlignment = HorizontalAlignment.Left; i.Below.Children.Add(b);
+        } else if (i.Turn.Note.Length > 0) { var t = Look.Text(i.Turn.Note, 12.5, Look.Mute); t.Margin = new Thickness(0, 0, 0, 8); i.Below.Children.Add(t); }
+        if (i.Turn.Sources.Count > 0) {
+            var h = Look.Text("查了这些网页", 12.5, Look.Mute); h.Margin = new Thickness(0, 6, 0, 3); i.Below.Children.Add(h); int n = 0;
+            foreach (var s in i.Turn.Sources) { var t = new TextBlock { FontSize = 13, Margin = new Thickness(0, 2, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis }; t.Inlines.Add(new Run(++n + "　") { Foreground = Look.Link }); t.Inlines.Add(Prose.LinkTo(s.Title, s.Url, Open)); i.Below.Children.Add(t); }
+        }
+        Working(false, ""); scroll.UpdateLayout(); if (error != null) scroll.ScrollToEnd();
+    }
+    /// 再试一次：把刚才的错误擦掉
+    public void Wipe() { if (items.Count == 0) return; var i = items[items.Count - 1]; i.Below.Children.Clear(); i.Box.Document.Blocks.Clear(); i.Box.Visibility = Visibility.Visible; i.Seen = ""; }
+}
+
+/// 设置页的内容
+class SetView : StackPanel {
+    readonly Settings set; readonly TextBlock say, keySay; readonly TextBox url, model, hot; readonly PasswordBox key; readonly RadioButton deep, other; readonly RadioButton[] size = new RadioButton[3]; readonly CheckBox web, only; bool filling;
+    public Func<System.Threading.Tasks.Task<string>> Try; public Func<int, int, bool> Hotkey = (m, v) => true; public event Action Close, Quit;
+
+    static Grid Field(string name, UIElement e) {
+        var g = new Grid { Margin = new Thickness(0, 0, 0, 11), MinHeight = 34 }; g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) }); g.ColumnDefinitions.Add(new ColumnDefinition());
+        var t = Look.Text(name, 13, Look.Mute); t.HorizontalAlignment = HorizontalAlignment.Right; t.Margin = new Thickness(0, 0, 14, 0); g.Children.Add(t); g.Children.Add(Look.At(e, 0, 1)); return g;
+    }
+    static TextBox Box() { return new TextBox { Style = Look.Get("Box"), FontSize = 14 }; }
+    static RadioButton Pick(string group, string s, Action f) { var r = new RadioButton { Style = Look.Get("Pick"), GroupName = group, Content = s, FontSize = 13, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }; r.Checked += delegate { f(); }; return r; }
+
+    public SetView(Settings s) {
+        set = s; Margin = new Thickness(20, 16, 30, 18); Width = 530;
+        var cross = Look.Button("Plain", "×", () => { if (Close != null) Close(); }); cross.FontSize = 20; var title = Look.Text("设置", 17, Look.Ink); title.FontWeight = FontWeights.Bold; var head = Look.Ends(title, cross); head.Margin = new Thickness(10, 0, -10, 14); Children.Add(head);
+        url = Box(); model = Box(); key = new PasswordBox { Style = Look.Get("Box"), FontSize = 14 }; hot = Box(); hot.Width = 130; hot.IsReadOnly = true; hot.Cursor = Cursors.Hand;
+        deep = Pick("who", "DeepSeek", () => { if (filling) return; url.Text = new Settings().Url; model.Text = new Settings().Model; key.Password = set.Url == url.Text ? set.GetKey() : ""; }); other = Pick("who", "其他（OpenAI 兼容）", () => { if (filling) return; url.Text = ""; model.Text = ""; key.Password = ""; url.Focus(); }); // 不把这家的 Key 发给别家
+       
+        Children.Add(Field("服务商", Look.Row(deep, other))); Children.Add(Field("接口地址", url)); Children.Add(Field("Key", key)); Children.Add(Field("模型", model));
+        say = Look.Text("Key 会加密存在本机。", 13, Look.Mute); say.Margin = new Thickness(12, 0, 0, 0); Button test = null; test = Look.Button("Dark", "保存并测试", async () => {
+            string bad = Store(); if (bad != null) { Tell(bad, Look.Bad); return; } test.IsEnabled = false; Tell("正在测试…", Look.Mute);
+            try { Tell(await Try(), Look.Good); } catch (UserError e) { Tell(e.Message, Look.Bad); } catch (Exception e) { Tell("出错了：" + e.Message, Look.Bad); } finally { test.IsEnabled = true; } });
+        var line = new DockPanel(); test.FontSize = 13; line.Children.Add(test); line.Children.Add(say); Children.Add(Field("", line));
+        Children.Add(new Border { Height = 1, Background = Look.Line, Margin = new Thickness(10, 5, 0, 16) });
+        keySay = Look.Text("点一下，再按新的组合键", 12.5, Look.Mute); keySay.Margin = new Thickness(12, 0, 0, 0); Children.Add(Field("快捷键", Look.Row(hot, keySay)));
+        hot.PreviewKeyDown += (o, e) => { e.Handled = true; Pressed(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers); };
+        web = Look.Switch("联网搜索", true); web.Margin = new Thickness(0, 0, 26, 0); only = Look.Switch("只发圈里的", false); web.Click += delegate { set.Search = web.IsChecked == true; set.Save(); }; only.Click += delegate { set.OnlyCircled = only.IsChecked == true; set.Save(); };
+        Children.Add(Field("默认打开", Look.Row(web, only)));
+        for (int i = 0; i < 3; i++) { int n = i; size[i] = Pick("size", new[] { "小", "中", "大" }[i], () => { if (filling) return; set.Size = n; set.Save(); }); } Children.Add(Field("文字大小", Look.Row(size)));
+        var quit = Look.Button("Plain", "退出程序", () => { if (Quit != null) Quit(); }); quit.FontSize = 12.5; quit.Margin = new Thickness(0, 0, -6, 0); var foot = Look.Text("关掉这个窗口后，程序还在右下角。", 12.5, Look.Mute); foot.Margin = new Thickness(10, 0, 0, 0); Children.Add(Look.Ends(foot, quit)); Fill();
+    }
+    public void Tell(string s, Brush c) { say.Text = s; say.Foreground = c; }
+    public string Said { get { return say.Text; } }
+    public void Fill() {
+        filling = true; url.Text = set.Url; model.Text = set.Model; key.Password = set.GetKey(); hot.Text = KeyName(set.Mod, set.Vk); web.IsChecked = set.Search; only.IsChecked = set.OnlyCircled; size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true;
+        bool own = set.Url.Contains("api.deepseek.com"); deep.IsChecked = own; other.IsChecked = !own; filling = false;
+    }
+    /// 存下来，有问题就说哪里不对
+    public string Store() {
+        try { Client.Address(url.Text); } catch (UserError e) { return e.Message; }
+        if (model.Text.Trim().Length == 0) return "还没填模型名。"; if (key.Password.Trim().Length == 0 && !Client.Address(url.Text).IsLoopback) return "还没填 Key。";
+        set.Url = url.Text.Trim(); set.Model = model.Text.Trim(); try { set.SetKey(key.Password.Trim()); } catch (Exception) { return "Key 加密失败，没有保存。"; }
+        return set.Save() ? null : "存不了设置，看看程序所在的文件夹能不能写。";
+    }
+    public void Enter(string u, string m, string k) { url.Text = u; model.Text = m; key.Password = k; } public string KeyBox { get { return key.Password; } } public RadioButton Other { get { return other; } } public RadioButton Deep { get { return deep; } } // 自测用
+    public void Pressed(Key k, ModifierKeys mod) {
+        if (k == Key.LeftCtrl || k == Key.RightCtrl || k == Key.LeftAlt || k == Key.RightAlt || k == Key.LeftShift || k == Key.RightShift || k == Key.LWin || k == Key.RWin || k == Key.ImeProcessed || k == Key.None) return;
+        int m = (int)(mod & (ModifierKeys.Alt | ModifierKeys.Control | ModifierKeys.Shift)), v = KeyInterop.VirtualKeyFromKey(k); bool f = k >= Key.F1 && k <= Key.F24;
+        if (!f && (m & 3) == 0) { keySay.Text = "要带上 Ctrl 或 Alt，或者用 F1–F12"; return; }
+        if (!Hotkey(m, v)) { keySay.Text = KeyName(m, v) + " 被别的软件占用了，换一个"; return; }
+        set.Mod = m; set.Vk = v; set.Save(); hot.Text = KeyName(m, v); keySay.Text = "换好了";
+    }
+    public string KeySaid { get { return keySay.Text; } }
+    public static string KeyName(int mod, int vk) {
+        string k = KeyInterop.KeyFromVirtualKey(vk).ToString(); if (Regex.IsMatch(k, @"^D\d$")) k = k.Substring(1);
+        return ((mod & 2) != 0 ? "Ctrl + " : "") + ((mod & 1) != 0 ? "Alt + " : "") + ((mod & 4) != 0 ? "Shift + " : "") + k;
+    }
+}
