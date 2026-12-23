@@ -18,7 +18,7 @@ class UserError : Exception { public UserError(string m) : base(m) { } }
 class Settings {
     public string Format = "openai", Url = "", Model = "", Lock = ""; // Format：openai 或 anthropic
     public int Mod = 2, Vk = 0x78; // Ctrl+F9
-    public bool Search = true, Whole = false, Think = true; // Whole：默认带上整个屏幕
+    public bool Search = true, Whole = false, Think = true, ShowThought = true; // Whole：默认带上整个屏幕；ShowThought：答案上面显示思考过程
     public bool Pet = true, PetMoved = false; public double PetX, PetY; // 桌面小人：显不显示、拖到了哪
     public int Size = 1;
     public string Coin = "CNY"; // 金额用什么货币显示：CNY 或 USD
@@ -62,7 +62,10 @@ class Turn {
     public List<Source> Sources = new List<Source>();
     public object Calls;                               // OpenAI 格式：接口要求原样带回去的搜索记录
     public ArrayList Raw = new ArrayList(), Blocks;    // Anthropic 格式：正在收的内容块；完整答完后，追问时原样带回去的
-    public string Note = "", Thought = "";              // Thought：OpenAI 格式下的思考，追问时要带回去
+    public bool? Deep;                                 // 这次要不要深度思考；null 就按设置
+    public string Note = "", Thought = "";              // Thought：思考的内容。OpenAI 格式追问时要带回去
+    public int Took; int start; bool mulling;          // Took：想了多久，毫秒
+    public void Mull(string s) { Thought += s; mulling = true; }
     public List<string> Words = new List<string>();    // 搜过的词
     public int ByPicture, Opened;                      // 用图搜了几次、打开了几个网页
     /// 上网做了什么，写给用户看
@@ -72,8 +75,8 @@ class Turn {
     public long In, Hit, Out;
     readonly StringBuilder text = new StringBuilder();
     public string Answer { get { lock (text) return text.ToString(); } }
-    public void Add(string s) { lock (text) text.Append(s); }
-    public void Clear() { lock (text) text.Clear(); Sources = new List<Source>(); Calls = Blocks = null; Raw = new ArrayList(); Note = Thought = ""; Words = new List<string>(); ByPicture = Opened = 0; In = Hit = Out = 0; }
+    public void Add(string s) { if (mulling) { mulling = false; Took = unchecked(Environment.TickCount - start); } lock (text) text.Append(s); }
+    public void Clear() { lock (text) text.Clear(); Sources = new List<Source>(); Calls = Blocks = null; Raw = new ArrayList(); Note = Thought = ""; Words = new List<string>(); ByPicture = Opened = 0; In = Hit = Out = 0; Took = 0; mulling = false; start = Environment.TickCount; }
 }
 
 /// 在线接口，两种格式：OpenAI 兼容（/chat/completions）和 Anthropic 兼容（/v1/messages）
@@ -143,7 +146,7 @@ class Client {
     public async Task Ask(IList<Turn> talk, bool search, Action<string> status, CancellationToken stop) {
         bool anthropic = set.Anthropic; Uri to = Address(set.Url, anthropic); bool own = DeepSeek(to); string key = set.GetKey(); var now = talk[talk.Count - 1];
         if (set.Model.Trim().Length == 0) throw new UserError("还没填模型名。");
-        search = search && (own || anthropic); now.Clear(); now.Think = own && set.Think;
+        search = search && (own || anthropic); now.Clear(); now.Think = own && (now.Deep ?? set.Think);
         string role = Role + "今天是 " + DateTime.Now.ToString("yyyy-MM-dd") + "。" + (search ? "需要最新消息，或者对事实没有十足把握时，就上网核实，能用图搜的也可以用图搜；看图就能确定的不用查。" : "你现在不能上网，拿不准的最新消息要说明。");
         var messages = History(talk, now, anthropic, own); var ask = Map("model", set.Model.Trim(), "messages", messages, "stream", true);
         if (anthropic) { ask["system"] = role; ask["max_tokens"] = 32000; } else { messages.Insert(0, Map("role", "system", "content", role)); ask["stream_options"] = Map("include_usage", true); }
@@ -261,7 +264,7 @@ class Client {
         if (ev != null && Str(ev, "type") == "call_started") {
             object call = Get(ev, "call"); Step(Get(call, "action"), Str(call, "kind"), t, status);
         }
-        string th = Str(d, "reasoning_content"); if (th.Length > 0) { t.Thought += th; status("正在想…"); }
+        string th = Str(d, "reasoning_content"); if (th.Length == 0) th = Str(d, "reasoning"); if (th.Length > 0) { t.Mull(th); status("正在想…"); }
         string s = Str(d, "content"); if (s.Length > 0) { t.Add(s); status("正在写…"); }
         object calls = Get(d, "server_tool_calls"); if (calls != null) t.Calls = calls;
         object cites = Get(d, "annotations"); if (cites != null || calls != null) t.Sources = Cited(cites, calls);
@@ -278,7 +281,7 @@ class Client {
         if (kind == "text") {
             bool after = t.Raw.Count > 0 && Str(t.Raw[t.Raw.Count - 1], "type") != "text"; if (after && t.Answer.Length > 0 && !t.Answer.EndsWith("\n")) t.Add("\n\n"); // 搜索前后的话分开
             if (Str(b, "text").Length > 0) t.Add(Str(b, "text"));
-        } else if (kind == "server_tool_use") status("正在上网查…"); else if (kind == "thinking") status("正在想…");
+        } else if (kind == "server_tool_use") status("正在上网查…"); else if (kind == "thinking") { t.Mull((t.Thought.Length > 0 ? "\n\n" : "") + Str(b, "thinking")); status("正在想…"); }
         t.Raw.Add(b);
     }
     static string Message(Dictionary<string, object> all, Turn t, string key, Action<string> status) {
@@ -294,7 +297,7 @@ class Client {
                 if (b == null) break;
                 switch (Str(d, "type")) {
                     case "text_delta": b["text"] = Str(b, "text") + s; break;
-                    case "thinking_delta": b["thinking"] = Str(b, "thinking") + Str(d, "thinking"); break;
+                    case "thinking_delta": b["thinking"] = Str(b, "thinking") + Str(d, "thinking"); t.Mull(Str(d, "thinking")); break;
                     case "signature_delta": b["signature"] = Str(b, "signature") + Str(d, "signature"); break;
                     case "input_json_delta": b["json"] = Str(b, "json") + Str(d, "partial_json"); break;
                     case "citations_delta": var list = Get(b, "citations") as ArrayList; if (list == null) b["citations"] = list = new ArrayList(); list.Add(Get(d, "citation")); break;

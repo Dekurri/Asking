@@ -19,7 +19,7 @@ class Hub {
     readonly Settings set; public readonly Client client; public readonly AnswerView answer; public readonly SetView desk; public double Scale { get { return scale; } } public Sheet answerWin, deskWin; public Window ask; public AskView view; public Func<System.Drawing.Rectangle, GdiBitmap> Grab = Shot.Take;
     public readonly PastView past = new PastView(); public readonly Pet pet; readonly Grid pages = new Grid(); readonly double scale; readonly Forms.ContextMenuStrip menu; Record now; IntPtr front;
     readonly List<Turn> talk = new List<Turn>(); CancellationTokenSource job; readonly DispatcherTimer paint = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
-    readonly Forms.NotifyIcon tray = new Forms.NotifyIcon(); readonly HwndSource hook; bool webNow; volatile string doing = ""; readonly System.Diagnostics.Stopwatch since = new System.Diagnostics.Stopwatch();
+    readonly Forms.NotifyIcon tray = new Forms.NotifyIcon(); readonly HwndSource hook; bool webNow, thinkNow; volatile string doing = ""; readonly System.Diagnostics.Stopwatch since = new System.Diagnostics.Stopwatch();
 
     public Hub(Settings s) {
         set = s; using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0; client = new Client(s); answer = new AnswerView(s) { Cost = t => client.Cost(t), Open = Browse, Copied = t => { try { Forms.Clipboard.SetDataObject(t.Replace("\n", "\r\n"), true, 5, 60); } catch (System.Runtime.InteropServices.ExternalException) { } } };
@@ -64,7 +64,7 @@ class Hub {
         if (answerWin == null) Place(Forms.Screen.FromPoint(Forms.Cursor.Position).Bounds, System.Drawing.Rectangle.Empty);
         past.Fill(null, talk.Count > 0); Raise(true); var all = await Task.Run(() => Past.Load()); past.Fill(all, talk.Count > 0);
     }
-    void Reopen(Record r) { if (now != null && now.Id == r.Id) { Page(false); return; } Cut(); now = r; talk.Clear(); talk.AddRange(r.Talk()); webNow = set.Search; answer.Load(r, talk); Page(false); }
+    void Reopen(Record r) { if (now != null && now.Id == r.Id) { Page(false); return; } Cut(); now = r; talk.Clear(); talk.AddRange(r.Talk()); webNow = set.Search; thinkNow = set.Think; answer.Load(r, talk); Page(false); }
     /// 删掉的正好是开着的这次，就把它也清掉，不然接着问又会存回来
     void Forget(Record r) {
         bool mine = now != null && (r == null || r.Id == now.Id); if (mine) { if (job != null) { job.Cancel(); job = null; paint.Stop(); } now = null; talk.Clear(); answer.Reset(); }
@@ -90,13 +90,13 @@ class Hub {
         var before = Native.GetForegroundWindow(); if (before == hook.Handle && front != IntPtr.Zero) before = front; bool had = answerWin != null && answerWin.IsVisible; if (had) answerWin.Hide(); if (deskWin != null) deskWin.Hide(); pet.Hide(); Native.DwmFlush(); Native.DwmFlush();
         var r = Forms.Screen.FromPoint(Forms.Cursor.Position).Bounds; GdiBitmap shot;
         try { shot = Grab(r); } catch (System.ComponentModel.Win32Exception) { if (had) answerWin.Show(); ShowPet(); return; } // 锁屏时截不了
-        view = new AskView(shot, scale, set); var mine = view;
+        view = new AskView(shot, scale, set, client); var mine = view;
         ask = new Window { Title = "Asking", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Topmost = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = r.X / scale, Top = r.Y / scale, Width = r.Width / scale, Height = r.Height / scale, Content = view, Background = Brushes.Black };
         var win = ask; ask.SourceInitialized += delegate { Native.SetWindowPos(new WindowInteropHelper(win).Handle, IntPtr.Zero, r.X, r.Y, r.Width, r.Height, 0x14); };
         Action close = () => { ask = null; view = null; win.Close(); ShowPet(); if (before != IntPtr.Zero) Native.SetForegroundWindow(before); };
         view.Cancel += () => { close(); shot.Dispose(); if (had) answerWin.Show(); };
         view.Send += async q => {
-            webNow = mine.Web.IsChecked == true; var box = mine.Box; var marks = mine.Strokes.ToList(); var crops = mine.Crops(); bool whole = mine.All.IsChecked == true; close(); Cut();
+            webNow = mine.Web.IsChecked == true; thinkNow = mine.Deep.IsChecked == true; var box = mine.Box; var marks = mine.Strokes.ToList(); var crops = mine.Crops(); bool whole = mine.All.IsChecked == true; close(); Cut();
             var t = new Turn { Question = q, Whole = whole, Marked = marks.Count > 0 }; talk.Clear(); talk.Add(t); var rec = now = new Record(); answer.Reset(); answer.Begin(t, crops); doing = whole || box != null ? "正在看…" : "正在想…"; answer.Working(true, doing);
             Place(r, box ?? System.Drawing.Rectangle.Empty); ShowAnswer(); t.Pictures = await Task.Run(() => { using (shot) { rec.Pictures = Pictures.Small(shot, box, marks); return Pictures.Build(shot, box, marks, whole); } }); if (talk.Count == 1 && talk[0] == t) Run();
         };
@@ -118,7 +118,7 @@ class Hub {
     void Raise(bool old) { Page(old); answerWin.Show(); answerWin.Topmost = false; answerWin.Topmost = true; }
 
     async void Run() {
-        if (job != null) job.Cancel(); var mine = job = new CancellationTokenSource(); string error = null; var turns = talk.ToList(); var now = turns[turns.Count - 1];
+        if (job != null) job.Cancel(); var mine = job = new CancellationTokenSource(); string error = null; var turns = talk.ToList(); var now = turns[turns.Count - 1]; now.Deep = thinkNow;
         doing = now.Pictures.Count > 0 ? "正在看…" : "正在想…"; answer.Working(true, doing); since.Restart(); paint.Start();
         try { await Task.Run(() => client.Ask(turns, webNow, s => { if (job == mine) doing = s; }, mine.Token)); }
         catch (OperationCanceledException) { now.Note = "停下了。"; } catch (UserError e) { error = e.Message; } catch (Exception e) { error = "出错了：" + e.Message; }
