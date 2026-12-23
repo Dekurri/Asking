@@ -44,7 +44,8 @@ class Hub {
         client = new Client(s);
         answer = new AnswerView(s) { Cost = t => client.Cost(t), Open = Browse, Copied = Copy };
         desk = new SetView(s) { Hotkey = (m, v) => Hot(m, v) };
-        desk.Shops.Try = p => client.Test(p, Pictures.Number("4827"), "4827");
+        desk.Shops.Ask = p => client.List(p);
+        desk.Shops.Try = (p, m) => client.Test(p, m, Pictures.Number("4827"), "4827");
         desk.Shops.Use += Use;
         desk.Shops.Changed += Named;
         tray = new Tray(s, scale, hook.Handle);
@@ -54,6 +55,7 @@ class Hub {
         answer.New += Start;
         answer.More += More;
         answer.Pick.Use += Use;
+        answer.Pick.Think += Think;
         answer.Pick.Manage += OpenDesk;
         answer.Swap += p => { Use(p, p.Model); chat.Again(); };
         answer.Big += p => Enlarge(p, answerWin, () => { answer.Field.Redraw(); answer.Input.Focus(); });
@@ -117,6 +119,8 @@ class Hub {
     // ---- 换供应商和模型 ----
     /// 在哪里换都走这里，几个窗口一起变。正在写的答案不受影响，下一句才用新的
     public void Use(Shop p, string model) { set.Use(p, model); set.Save(); Named(); }
+    /// 正在用的模型想多深
+    public void Think(string level) { set.Now.Choose(set.Now.Model, level); set.Save(); Named(); }
     void Named() {
         answer.Pick.Refresh();
         if (view != null) view.Switch();
@@ -182,7 +186,7 @@ class Hub {
 
         // 接着问：写了一半的一起带过去，开关和这次对话现在用的一样
         Draft rest = null;
-        if (more) { rest = answer.Field.Take(); rest.Think = chat.Think; rest.Search = chat.Search; }
+        if (more) { rest = answer.Field.Take(); rest.Search = chat.Search; }
         var mine = view = new AskView(shot, scale, set, client, rest);
         var win = ask = Cover(r, mine);
         Action close = () => {
@@ -210,6 +214,7 @@ class Hub {
         };
         mine.Big += p => Enlarge(p, win, mine.Redraw);
         mine.Pick.Use += Use;
+        mine.Pick.Think += Think;
         mine.Pick.Manage += OpenDesk;
         // Alt+F4 和 Esc 一样
         win.Closing += (o, e) => { if (ask == win) { e.Cancel = true; win.Dispatcher.BeginInvoke(new Action(mine.Quit)); } };

@@ -18,7 +18,7 @@ class Chat {
     readonly DispatcherTimer paint = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
     Record now;                  // 正在聊的这次，存成历史里的哪一条
     CancellationTokenSource job; // 正在回答；null 就是没有
-    bool think, search;
+    bool search;
     volatile string doing = "";  // 正在做什么，写给用户看
 
     public Chat(Settings s, Client c, AnswerView a, Story figure) {
@@ -37,8 +37,7 @@ class Chat {
         };
     }
     public bool Any { get { return talk.Count > 0; } }
-    /// 这次对话现在用的开关
-    public bool Think { get { return think; } }
+    /// 这次对话要不要联网
     public bool Search { get { return search; } }
     /// 界面上写的进度，对应小人在演什么
     public static Doing Now(string doing) {
@@ -53,10 +52,8 @@ class Chat {
             talk.Clear();
             now = new Record();
             answer.Reset();
-            think = set.Think;
             search = set.Search;
         }
-        think = d.Think ?? think;
         search = d.Search ?? search;
         var t = new Turn { Question = d.Text };
         talk.Add(t);
@@ -89,9 +86,9 @@ class Chat {
         var t = turns[turns.Count - 1];
         string error = null;
         bool theirs = false;
-        t.Deep = think;
         t.Shop = set.Now; // 现在就定下来，准备图的时候用户可能又换了
         t.By = t.Shop.Model;
+        t.Level = t.Shop.Level(t.By);
         doing = t.Load != null || t.Pictures.Count > 0 ? "正在看…" : "正在想…";
         answer.Working(true, doing);
         figure.Do(Doing.Think);
@@ -107,6 +104,7 @@ class Chat {
         catch (OperationCanceledException) { t.Note = "停下了。"; }
         catch (UserError e) { error = e.Message; theirs = e.Theirs; }
         catch (Exception e) { error = "出错了：" + e.Message; }
+        if (t.Refused != null) { t.Shop.Refuse(t.By, t.Refused); set.Save(); answer.Pick.Refresh(); } // 接口说没有这一档，以后不列了
         if (job != mine) return;
         paint.Stop();
         job = null;
@@ -142,7 +140,6 @@ class Chat {
         talk.Clear();
         talk.AddRange(r.Talk());
         search = set.Search;
-        think = set.Think;
         answer.Load(talk);
     }
     /// 历史删掉了（null 是全部）。正好是现在这次，就把它也清掉，不然接着问又会存回来。返回是不是

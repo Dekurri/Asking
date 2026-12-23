@@ -13,7 +13,7 @@ class Draft {
     public const string Explain = "解释一下"; // 有图又没打字，就是让它解释
     public string Text = "";
     public List<Pic> Pics = new List<Pic>();
-    public bool? Think, Search;               // 这次要不要深度思考、联网；null 就和上一次一样
+    public bool? Search;                      // 这次要不要联网；null 就和上一次一样
 }
 
 /// 输入框，空着的时候显示一句提示。上面一排是要一起发的小图
@@ -131,8 +131,8 @@ class Field : Grid {
 static class Tips {
     public static int Start; // 每次打开从下一句说起
     public const string Got = "图收到啦！直接按回车，我就给你解释一下";
-    /// deep、web：开关开没开，这家接口没有的就是 null；pasted：贴了图
-    public static List<string> For(bool box, bool whole, bool marked, bool? deep, bool? web, bool pasted = false) {
+    /// web：联网开没开，这家接口没有的就是 null；tunes：思考能不能调；pasted：贴了图
+    public static List<string> For(bool box, bool whole, bool marked, bool? web, bool tunes, bool pasted = false) {
         var o = new List<string>();
         if (marked) {
             o.Add("重点收到！直接按回车，或者说说想问什么");
@@ -154,11 +154,10 @@ static class Tips {
             o.Add("按住鼠标拖个框，框住哪儿我就看哪儿");
             o.Add("懒得框？打开“整个屏幕”，我全都看");
             o.Add("截好图了？按 Ctrl + V 贴给我");
-            if (deep == true) o.Add("“深度思考”开着呢，赶时间就关掉，我答得快些");
+            if (tunes) o.Add("赶时间？点一下模型名，把思考调低，我答得快些");
             if (web != null) o.Add(web.Value ? "新鲜事也能问，我会上网帮你翻翻" : "想问新鲜事？打开“联网搜索”，我上网翻翻");
             o.Add("以前问过的都在“历史”里，翻旧账我最在行");
         }
-        if (deep == false) o.Insert(Math.Min(3, o.Count), "碰上难题？打开“深度思考”，我多琢磨一会儿");
         return o;
     }
 }

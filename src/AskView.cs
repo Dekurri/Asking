@@ -18,7 +18,7 @@ using PointF = System.Drawing.PointF;
 class AskView : Grid {
     public readonly GdiBitmap Shot;
     public readonly List<IList<PointF>> Strokes = new List<IList<PointF>>();
-    public readonly CheckBox All, Deep, Web;
+    public readonly CheckBox All, Web;
     public readonly Border Panel;
     public event Action<Draft> Send;
     public event Action<Pic> Big; // 点开了一张小图
@@ -38,7 +38,7 @@ class AskView : Grid {
     readonly TranslateTransform shift = new TranslateTransform();
     readonly DispatcherTimer turn = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
     readonly Client with;
-    bool deep, web;                  // 用户想不想要。这家做不到时开关是关的，换回来还记得
+    bool web;                        // 用户想不想联网。这家做不到时开关是关的，换回来还记得
     readonly bool blank, more;       // more：接着问，不是新的问题
     PointF? corner;                  // 正在拖的框，从哪个角开始
     System.Drawing.Rectangle trial;  // 正在拖的框
@@ -66,7 +66,7 @@ class AskView : Grid {
         Shot = shot;
         this.scale = scale;
         this.with = with ?? new Client(set);
-        Pick = new Pick(set, 130) { Margin = new Thickness(0, 0, 8, 0) };
+        Pick = new Pick(set, 210) { Margin = new Thickness(0, 0, 8, 0) };
         blank = global::Shot.Blank(shot);
         more = rest != null;
         rest = rest ?? new Draft();
@@ -88,9 +88,7 @@ class AskView : Grid {
         foreach (var e in new UIElement[] { pic, dim, edge, ink, tip, keys }) Children.Add(e);
 
         All = Look.Switch("整个屏幕", set.Whole);
-        Deep = Look.Switch("深度思考", false);
         Web = Look.Switch("联网搜索", false);
-        deep = rest.Think ?? set.Think;
         web = rest.Search ?? set.Search;
         Switches();
         Fit();
@@ -112,29 +110,23 @@ class AskView : Grid {
         Refresh();
     }
     double Gap { get { return Math.Min(70, Height / 12); } } // 输入框离屏幕下边多远
-    /// 三个开关
+    /// 两个开关
     void Switches() {
         All.ToolTip = "把整个屏幕也发过去";
-        All.Margin = Deep.Margin = new Thickness(0, 0, 18, 0);
+        All.Margin = new Thickness(0, 0, 18, 0);
         Web.Margin = new Thickness(0, 0, 14, 0);
         All.Click += delegate { Switched(); };
-        ToolTipService.SetShowOnDisabled(Deep, true);
-        Deep.Click += delegate { Tip(false); };
         ToolTipService.SetShowOnDisabled(Web, true);
         Web.Click += delegate { Tip(false); };
     }
     /// 接口做不到的开关变灰，说明原因
     void Fit() {
-        Deep.IsEnabled = with.CanThink;
-        Deep.IsChecked = with.CanThink && deep;
-        Deep.ToolTip = with.CanThink ? "先想清楚再回答，更准；关掉更快" : "这家接口的思考由服务商决定";
         Web.IsEnabled = with.CanSearch;
         Web.IsChecked = with.CanSearch && web;
         Web.ToolTip = with.CanSearch ? null : "现在用的接口没有自带联网搜索";
     }
     /// 记下开关现在拨在哪边
     void Note() {
-        if (Deep.IsEnabled) deep = Deep.IsChecked == true;
         if (Web.IsEnabled) web = Web.IsChecked == true;
     }
     /// 换了供应商或模型
@@ -166,7 +158,7 @@ class AskView : Grid {
             b.Margin = new Thickness(0, 0, 8, 0);
             chips.Children.Add(b);
         }
-        var bottom = Look.Ends(chips, Look.Row(All, Deep, Web, Pick, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null))));
+        var bottom = Look.Ends(chips, Look.Row(All, Web, Pick, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null))));
         bottom.Margin = new Thickness(0, 12, 0, 0);
         var body = new StackPanel { Margin = new Thickness(18, 14, 16, 14) };
         body.Children.Add(top);
@@ -245,8 +237,7 @@ class AskView : Grid {
     public void Tip(bool next) {
         string m = Strokes.Count > 0 ? "圈" : Whole ? "全" : Box != null ? "框" : field.Pics.Count > 0 ? "贴" : "空";
         if (m != mood) { at = mood == null ? Tips.Start++ : 0; mood = m; } else if (next) at++;
-        var l = Tips.For(Box != null, Whole, Strokes.Count > 0, Deep.IsEnabled ? Deep.IsChecked : null, Web.IsEnabled ? Web.IsChecked : null,
-            field.Pics.Count > 0);
+        var l = Tips.For(Box != null, Whole, Strokes.Count > 0, Web.IsEnabled ? Web.IsChecked : null, Pick.Tunes, field.Pics.Count > 0);
         field.Ghost.Text = l[at % l.Count];
         if (next) field.Ghost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(350)));
     }
@@ -305,7 +296,7 @@ class AskView : Grid {
         if (s.Length == 0 && Sees) s = Draft.Explain;
         if (s.Length == 0) { Input.Focus(); return; }
         Note();
-        var d = new Draft { Text = s, Think = deep, Search = web };
+        var d = new Draft { Text = s, Search = web };
         if (Seen != null) d.Pics.Add(Seen);
         d.Pics.AddRange(field.Pics);
         if (Send != null) Send(d);

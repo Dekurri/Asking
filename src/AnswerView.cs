@@ -50,7 +50,7 @@ class AnswerView : Grid {
 
     public AnswerView(Settings s) {
         set = s;
-        Pick = new Pick(s, 118);
+        Pick = new Pick(s, 150);
         foreach (bool rest in new[] { false, true, false, false })
             RowDefinitions.Add(new RowDefinition { Height = rest ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         scroll.Content = list;
@@ -288,6 +288,14 @@ class AnswerView : Grid {
         string looked = i.Turn.Looked;
         if (looked.Length > 0) {
             var t = Look.Text(looked, 12.5, Look.Mute);
+            if (i.Turn.To != null && Shop.WhoIs(i.Turn.To) == "google") { // 谷歌要求搜的词能点开看搜索结果
+                t.Text = "";
+                t.Inlines.Add(new Run("搜了："));
+                foreach (string w in i.Turn.Words) {
+                    if (t.Inlines.Count > 1) t.Inlines.Add(new Run("、"));
+                    t.Inlines.Add(Prose.LinkTo(w, "https://www.google.com/search?q=" + Uri.EscapeDataString(w), Open));
+                }
+            }
             t.Margin = new Thickness(0, 4, 0, 2);
             t.MaxHeight = 38;
             t.TextTrimming = TextTrimming.CharacterEllipsis;

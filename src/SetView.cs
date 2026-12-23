@@ -16,9 +16,8 @@ class SetView : StackPanel {
     readonly TextBox hot;
     public readonly ShopView Shops;
     readonly RadioButton[] size = new RadioButton[3], coin = new RadioButton[2];
-    readonly CheckBox web, only, think, show, pet, walk, boot;
+    readonly CheckBox web, only, show, pet, walk, boot;
     readonly TextBlock bootSay;
-    readonly TextBlock thinkSay;
     bool filling;
     public Func<int, int, bool> Hotkey = (m, v) => true;
     public event Action Close, Quit, Pet;
@@ -68,7 +67,6 @@ class SetView : StackPanel {
         head.Margin = new Thickness(10, 0, -10, 14);
         Children.Add(head);
         Shops = new ShopView(s);
-        Shops.Changed += Know;
         Children.Add(Shops);
         hot = Box();
         hot.Width = 130;
@@ -85,11 +83,6 @@ class SetView : StackPanel {
         web.Click += delegate { set.Search = web.IsChecked == true; set.Save(); };
         only.Click += delegate { set.Whole = only.IsChecked == true; set.Save(); };
         Children.Add(Field("默认打开", Look.Row(web, only)));
-        think = Look.Switch("", true);
-        think.Margin = new Thickness(-7, 0, 12, 0);
-        thinkSay = Look.Text("", 12.5, Look.Mute);
-        think.Click += delegate { set.Think = think.IsChecked == true; set.Save(); };
-        Children.Add(Field("深度思考", Look.Row(think, thinkSay)));
         show = Look.Switch("", true);
         show.Margin = new Thickness(-7, 0, 12, 0);
         show.Click += delegate { set.ShowThought = show.IsChecked == true; set.Save(); };
@@ -133,21 +126,19 @@ class SetView : StackPanel {
     public void Tell(string s, Brush c) { Shops.Tell(s, c); }
     public string Said { get { return Shops.Said; } }
     /// 换了供应商或模型
-    public void Switched() { Shops.Refresh(); Know(); }
+    public void Switched() { Shops.Refresh(); }
     public void Fill() {
         filling = true;
-        Shops.Fill();
+        Shops.Start();
         hot.Text = KeyName(set.Mod, set.Vk);
         web.IsChecked = set.Search;
         only.IsChecked = set.Whole;
-        think.IsChecked = set.Think;
         show.IsChecked = set.ShowThought;
         pet.IsChecked = set.Pet;
         walk.IsChecked = set.Walk;
         walk.IsEnabled = set.Pet;
         boot.IsChecked = Boot.On;
         bootSay.Text = BootSays;
-        Know();
         size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true;
         coin[set.Coin == "USD" ? 1 : 0].IsChecked = true;
         filling = false;
@@ -155,17 +146,9 @@ class SetView : StackPanel {
     const string BootSays = "登录 Windows 后自己打开，安静待在右下角";
     public CheckBox BootBox { get { return boot; } }
     public CheckBox WalkBox { get { return walk; } }
-    /// 思考开关对现在的接口有没有用
-    void Know() {
-        bool can = new Client(set).CanThink;
-        think.IsEnabled = can;
-        thinkSay.Text = can ? "先想清楚再回答，更准；关掉更快，但容易认错" : "这家接口的思考由服务商决定，这里管不了";
-    }
     // 自测用
-    public CheckBox Think { get { return think; } }
     public CheckBox ShowBox { get { return show; } }
     public RadioButton[] Coin { get { return coin; } }
-    public string ThinkSaid { get { return thinkSay.Text; } }
     public void Pressed(Key k, ModifierKeys mod) {
         if (
             k == Key.LeftCtrl || k == Key.RightCtrl || k == Key.LeftAlt || k == Key.RightAlt || k == Key.LeftShift || k == Key.RightShift
