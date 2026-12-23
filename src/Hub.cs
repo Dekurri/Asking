@@ -21,8 +21,9 @@ class Hub {
     public readonly Pet pet;
     public readonly Chat chat;
     public Sheet answerWin, deskWin;
-    public Window ask;
+    public Window ask, big; // big：点开的大图
     public AskView view;
+    public MarkView mark;
     public Func<System.Drawing.Rectangle, GdiBitmap> Grab = Shot.Take;
     public Func<int, int, bool> Hot; // 登记快捷键，自测时换掉
     readonly Settings set;
@@ -48,6 +49,8 @@ class Hub {
         chat = new Chat(s, client, answer, pet.Life);
 
         answer.New += Start;
+        answer.More += More;
+        answer.Big += p => Enlarge(p, answerWin, () => { answer.Field.Redraw(); answer.Input.Focus(); });
         answer.Close += () => answerWin.Hide();
         answer.Old += ShowPast;
         past.Back += () => Page(false);
@@ -101,7 +104,7 @@ class Hub {
         try { Forms.Clipboard.SetDataObject(t.Replace("\n", "\r\n"), true, 5, 60); }
         catch (System.Runtime.InteropServices.ExternalException) { }
     }
-    void ShowPet() { tray.Show(ask != null); }
+    void ShowPet() { tray.Show(ask != null || big != null); }
     /// 点一下小人就提问。只有答案还在写、窗口又收起来了，才是把它叫回来，免得打断
     void Tap() { if (answer.Busy && !answerWin.IsVisible) ShowAnswer(); else Start(); }
 
@@ -133,8 +136,13 @@ class Hub {
     }
 
     // ---- 提问 ----
+    /// 新的问题
+    public void Start() { Shoot(false); }
+    /// 再截一张图，接着现在这次聊
+    public void More() { if (!answer.Busy) Shoot(true); }
     /// 截屏，进入框选和提问。只截鼠标所在的那块屏幕
-    public void Start() {
+    void Shoot(bool more) {
+        if (big != null) { big.Activate(); return; }
         if (ask != null) { ask.Activate(); return; }
         if (!set.Ready) { OpenDesk(); desk.Tell("先把接口填好，再来问。", Look.Bad); return; }
         var before = Native.GetForegroundWindow();
@@ -144,28 +152,59 @@ class Hub {
         var shot = Take(r);
         if (shot == null) { if (had) answerWin.Show(); ShowPet(); return; }
 
-        var mine = view = new AskView(shot, scale, set, client);
+        // 接着问：写了一半的一起带过去，开关和这次对话现在用的一样
+        Draft rest = null;
+        if (more) { rest = answer.Field.Take(); rest.Think = chat.Think; rest.Search = chat.Search; }
+        var mine = view = new AskView(shot, scale, set, client, rest);
         var win = ask = Cover(r, mine);
         Action close = () => {
             ask = null;
             view = null;
             win.Close();
             ShowPet();
-            if (before != IntPtr.Zero) Native.SetForegroundWindow(before);
+            if (!more && before != IntPtr.Zero) Native.SetForegroundWindow(before);
         };
-        mine.Cancel += () => { close(); shot.Dispose(); if (had) answerWin.Show(); };
+        mine.Cancel += () => {
+            if (more) answer.Field.Give(mine.Field.Take()); else mine.Field.Wipe();
+            close();
+            shot.Dispose();
+            if (had) answerWin.Show();
+            if (more) { answerWin.Activate(); answer.Input.Focus(); }
+        };
         mine.Send += d => {
             var box = mine.Part;
             close();
-            chat.Put(d, false);
-            Place(r, box ?? System.Drawing.Rectangle.Empty);
+            chat.Put(d, more);
+            if (!more) Place(r, box ?? System.Drawing.Rectangle.Empty); // 接着问就留在原来的地方
             ShowAnswer();
+            if (more) answerWin.Activate();
         };
-        win.Closing += (o, e) => { if (ask == win) { ask = null; view = null; ShowPet(); } }; // Alt+F4
+        mine.Big += p => Enlarge(p, win, mine.Redraw);
+        // Alt+F4 和 Esc 一样
+        win.Closing += (o, e) => { if (ask == win) { e.Cancel = true; win.Dispatcher.BeginInvoke(new Action(mine.Quit)); } };
         win.Show();
         win.Activate();
         Native.SetForegroundWindow(new WindowInteropHelper(win).Handle);
         mine.Input.Focus();
+    }
+    /// 把一张小图放大，在上面圈重点。from：从哪个窗口点开的；done：关掉以后
+    void Enlarge(Pic p, Window from, Action done) {
+        if (big != null) return;
+        var r = Forms.Screen.FromHandle(new WindowInteropHelper(from).Handle).Bounds;
+        var mine = mark = new MarkView(p, r.Width / scale, r.Height / scale, scale);
+        var win = big = Cover(r, mine);
+        win.Owner = from;
+        mine.Done += win.Close;
+        win.Closed += delegate {
+            big = null;
+            mark = null;
+            ShowPet();
+            from.Activate();
+            done();
+        };
+        ShowPet();
+        win.Show();
+        win.Activate();
     }
     /// 先把自己的窗口都藏起来再截。锁屏时截不了，返回 null
     GdiBitmap Take(System.Drawing.Rectangle r) {

@@ -30,14 +30,17 @@ class AnswerView : Grid {
     readonly TextBlock status = Look.Text("", 12.5, Look.Mute), cost = Look.Text("", 12.5, Look.Mute);
     readonly Field field = new Field(14, 30, 100);
     readonly Settings set;
-    Button send, copy;
+    Button send, copy, snap;
+    string hint = Plain;
     bool busy;
     public event Action<Draft> Ask;
-    public event Action Stop, New, Close, Retry, Old;
+    public event Action Stop, New, Close, Retry, Old, More; // More：再截一张图来问
+    public event Action<Pic> Big;                          // 点开了一张小图
     public Action<string> Open = u => { }, Copied = t => { };
     public Func<Turn, string> Cost = t => "";
 
     public bool Busy { get { return busy; } }
+    public Field Field { get { return field; } }
     public TextBox Input { get { return field.Input; } }
     public string Hint { get { return field.Ghost.Text; } }
     public string Told { get { return cost.Text; } }
@@ -49,11 +52,13 @@ class AnswerView : Grid {
             RowDefinitions.Add(new RowDefinition { Height = rest ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         scroll.Content = list;
         scroll.PreviewMouseWheel += (o, e) => { scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * 0.6); e.Handled = true; };
-        field.Ghost.Text = Near;
+        field.Changed += () => Say(hint);
+        field.Big += p => { if (Big != null) Big(p); };
         Children.Add(Look.At(MakeHead(), 0, 0));
         Children.Add(Look.At(scroll, 1, 0));
         Children.Add(Look.At(MakeFoot(), 2, 0));
         Children.Add(Look.At(MakeLine(), 3, 0));
+        Say(Plain);
         Working(false, "");
     }
     UIElement MakeHead() {
@@ -88,6 +93,8 @@ class AnswerView : Grid {
         foot.MinHeight = 28;
         return foot;
     }
+    /// 输入框空着时的提示。贴了图就先说图
+    void Say(string s) { hint = s; field.Ghost.Text = field.Pics.Count > 0 ? Tips.Got : s; }
     /// 接着问的输入框
     UIElement MakeLine() {
         Input.PreviewKeyDown += (o, e) => {
@@ -97,7 +104,13 @@ class AnswerView : Grid {
         send = Look.Button("Round", null, () => { if (busy) Halt(); else Go(); });
         send.Width = send.Height = 30;
         send.VerticalAlignment = VerticalAlignment.Bottom;
-        var line = Look.Ends(field, send);
+        snap = Look.Button("Bare", Look.Icon(Look.Snap, 17, Look.Mute, 1.6), () => { if (More != null) More(); });
+        snap.Padding = new Thickness(0);
+        snap.Width = snap.Height = 30;
+        snap.VerticalAlignment = VerticalAlignment.Bottom;
+        snap.Margin = new Thickness(6, 0, 6, 0);
+        ToolTipService.SetShowOnDisabled(snap, true);
+        var line = Look.Ends(field, Look.Row(snap, send));
         line.Margin = new Thickness(12, 6, 7, 6);
         return new Border {
             Child = line, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Look.Line,
@@ -106,20 +119,20 @@ class AnswerView : Grid {
     }
     void Halt() { if (Stop != null) Stop(); }
     public void Go() {
-        string s = field.Text;
-        if (s.Length == 0 || busy) return;
-        Input.Text = "";
-        if (Ask != null) Ask(new Draft { Text = s });
+        if (busy || field.Text.Length == 0 && field.Pics.Count == 0) return;
+        var d = field.Take();
+        if (d.Text.Length == 0) d.Text = Draft.Explain;
+        if (Ask != null) Ask(d);
     }
 
     /// 打开以前的对话
-    public void Load(Record r, IList<Turn> talk) {
+    public void Load(IList<Turn> talk) {
         Reset();
-        for (int i = 0; i < talk.Count; i++) {
-            Begin(talk[i], i > 0 ? null : r.Pictures.Select(Look.Open).Where(p => p != null));
+        foreach (var t in talk) {
+            Begin(t, t.Small.Select(Look.Open).Where(p => p != null));
             Finish(null);
         }
-        field.Ghost.Text = r.Turns[0].Seen ? Far : Plain;
+        Say(talk.Any(t => t.Lost) ? Far : Plain);
         scroll.UpdateLayout();
         scroll.ScrollToTop();
     }
@@ -127,8 +140,8 @@ class AnswerView : Grid {
     /// 接在花费后面：账户还剩多少
     public void Left(string s, string tip) { cost.Text += (cost.Text.Length > 0 ? "　" : "") + s; cost.ToolTip = tip; }
     public void Reset() {
-        field.Ghost.Text = Plain;
-        Input.Text = "";
+        field.Wipe();
+        Say(Plain);
         items.Clear();
         list.Children.Clear();
         Working(false, "");
@@ -136,9 +149,15 @@ class AnswerView : Grid {
     /// 新的一问。crops：一起发的小图
     public void Begin(Turn t, IEnumerable<ImageSource> crops) {
         var pics = (crops ?? new ImageSource[0]).ToList();
-        if (items.Count == 0) field.Ghost.Text = t.Whole || pics.Count > 0 ? Near : Plain;
+        if (t.Whole || pics.Count > 0) Say(Near); else if (items.Count == 0) Say(Plain);
         var q = new DockPanel();
-        foreach (var c in pics) q.Children.Add(Look.Thumb(c, 32));
+        if (pics.Count == 1) q.Children.Add(Look.Thumb(pics[0], 32));
+        else if (pics.Count > 1) { // 好几张就单独排一行
+            var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 3) };
+            foreach (var c in pics) { var x = (FrameworkElement)Look.Thumb(c, 44); x.Margin = new Thickness(0, 0, 8, 6); row.Children.Add(x); }
+            DockPanel.SetDock(row, Dock.Top);
+            q.Children.Add(row);
+        }
         q.Children.Add(Look.Text(t.Question, Look.Sizes[set.Size], Look.Ink));
         list.Children.Add(
             new Border {
@@ -183,6 +202,8 @@ class AnswerView : Grid {
         send.Content = on ? (object)new Rectangle { Width = 10, Height = 10, RadiusX = 2, RadiusY = 2, Fill = Brushes.White }
             : Look.Icon(Look.Up, 13);
         send.ToolTip = on ? "停下" : null;
+        snap.IsEnabled = !on;
+        snap.ToolTip = on ? "等它写完再截" : "再截一张图，接着问";
         if (!on) cost.ToolTip = null;
         if (!on) cost.Text = Last == null ? "" : Cost(Last);
     }
@@ -267,6 +288,7 @@ class AnswerView : Grid {
         i.Seen = i.Mused = "";
     }
     // 自测用
+    public Button Snap { get { return snap; } }
     public string Head { get { return items[items.Count - 1].Head.Content as string; } }
     public Button HeadButton { get { return items[items.Count - 1].Head; } }
     public string Flow {

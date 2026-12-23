@@ -70,6 +70,8 @@ class Turn {
     public bool Whole;                                 // 第一张是整个屏幕
     public bool Tiled, Marked, Lost, Think;            // Tiled：后面几张是整屏切成的小块；Marked：圈了重点；Lost：从历史里找回来的，当时的图已经没有了；Think：回答时开着思考
     public Action Load;                                // 图还没准备好时，发送前先做这个
+    public List<string> Small = new List<string>();    // 存进历史的小图
+    public List<bool> Pasted = new List<bool>();       // 最后几张是用户贴的，一张对一个；true 是把前一张里圈的地方放大了
     public List<Source> Sources = new List<Source>();
     public object Calls;                               // OpenAI 格式：接口要求原样带回去的搜索记录
     public ArrayList Raw = new ArrayList(), Blocks;    // Anthropic 格式：正在收的内容块；完整答完后，追问时原样带回去的
@@ -117,7 +119,7 @@ class Client {
     public Func<Uri, bool> DeepSeek = u => u.Host == "api.deepseek.com"; // OpenAI 格式没有统一的联网搜索，只认得它家自带的
     public Client(Settings s) { set = s; http.DefaultRequestHeaders.ExpectContinue = false; }
 
-    const string Role = "你是用户电脑上的助手。用户有时只是提问，有时会附上屏幕的截图。没有附图时你看不到屏幕；要看了才能答，就请用户框选一下再问。\n"
+    const string Role = "你是用户电脑上的助手。用户有时只是提问，有时会附上屏幕的截图或别的图片。没有附图时你看不到屏幕；要看了才能答，就请用户框选一下再问。\n"
         + "准确比快重要。有图就先看清图里和问题有关的细节，想清楚、核对过再回答。\n"
         + "结论要和看到的细节对得上。用户给的线索优先当真；对不上时，说清哪里对不上，不要直接否定。\n"
         + "没有把握就说出来：最可能是什么、为什么、还可能是什么。看不清就直说，不要编。\n"
@@ -155,14 +157,24 @@ class Client {
         try { return v == null ? 0 : Convert.ToInt64(v); } catch (Exception) { return 0; }
     }
 
-    static object Content(Turn t, bool anthropic) {
-        if (t.Pictures.Count == 0) return t.Lost ? "（当时附了屏幕的图，现在已经看不到了，只剩下面的文字。）\n" + t.Question : t.Question;
-        string ink = t.Marked ? "橙色的线是我随手画的，圈的是重点。" : ""; string tell = !t.Whole ? "图是我从屏幕上框选截下来的。" + ink
-            : t.Pictures.Count == 1 ? "图是我现在的整个屏幕。" + ink
-            : t.Tiled ? "第 1 张图是我现在的整个屏幕；后面 " + (t.Pictures.Count - 1)
-                + " 张是把同一个屏幕按从左到右、从上到下切成的小块，放大过，边上有点重叠，小字以小块为准。小块里还是糊的字不要猜，直接说看不清，让我用鼠标圈出来再问。" + ink
+    /// 告诉模型每张图是什么
+    static string Tell(Turn t) {
+        int n = t.Pictures.Count - t.Pasted.Count; // 屏幕上来的有几张，都在前面
+        string ink = t.Marked ? "橙色的线是我随手画的，圈的是重点。" : "", one = t.Pasted.Count > 0 ? "第 1 张图" : "图";
+        string screen = n == 0 ? ink
+            : !t.Whole ? one + "是我从屏幕上框选截下来的。" + ink
+            : n == 1 ? one + "是我现在的整个屏幕。" + ink
+            : t.Tiled ? "第 1 张图是我现在的整个屏幕；后面 " + (n - 1) + " 张是把同一个屏幕按从左到右、从上到下切成的小块，放大过，边上有点重叠，"
+                + "小字以小块为准。小块里还是糊的字不要猜，直接说看不清，让我用鼠标圈出来再问。" + ink
             : "第 1 张图是我现在的整个屏幕；第 2 张图是我圈的地方，放大过。" + ink + "我问的多半是圈的地方。";
-        var parts = new List<object> { Map("type", "text", "text", "（" + tell + "）\n" + t.Question) };
+        if (t.Pasted.Count == 0) return screen;
+        if (t.Pictures.Count == 1) return "图是我贴进来的。" + screen;
+        var each = t.Pasted.Select((zoom, i) => "第 " + (n + i + 1) + " 张图是" + (zoom ? "把前一张里我圈的地方放大了" : "我贴进来的"));
+        return screen + string.Join("；", each) + "。";
+    }
+    static object Content(Turn t, bool anthropic) {
+        if (t.Pictures.Count == 0) return t.Lost ? "（当时附了图，现在已经看不到了，只剩下面的文字。）\n" + t.Question : t.Question;
+        var parts = new List<object> { Map("type", "text", "text", "（" + Tell(t) + "）\n" + t.Question) };
         foreach (string p in t.Pictures) {
             int a = p.IndexOf(';'), b = p.IndexOf(','); // data:image/png;base64,……
             parts.Add(

@@ -1,4 +1,4 @@
-// 截屏，以及把框选和圈画变成要发的图。截图只在内存里；存进历史的只有框住或圈住的小图。这里的坐标都是屏幕像素。
+// 截屏、从剪贴板拿图，以及把框选和圈画变成要发的图。截图只在内存里；存进历史的只有框住或圈住的小图。这里的坐标都是屏幕像素。
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -7,6 +7,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using Forms = System.Windows.Forms;
 
 static class Native {
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -72,18 +73,33 @@ static class Marks {
 }
 
 static class Pictures {
-    const int Longest = 2560, Heavy = 3000000, Clear = 1300, Lap = 60; // Clear：长边超过这么多，接口会再缩小，小字就糊了；Lap：相邻两块重叠多少
-    static void Ink(Graphics g, Bitmap shot, IEnumerable<IList<PointF>> marks) {
-        using (
-            var p = new Pen(Marks.Pen, Math.Max(3, shot.Height / 300f)) {
-                LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round
-            }) {
-            g.SmoothingMode = SmoothingMode.AntiAlias; foreach (var s in marks) if (s.Count > 1) g.DrawLines(p, s.ToArray()); }
+    const int Longest = 2560, Heavy = 3000000, Lap = 60; // Lap：相邻两块重叠多少
+    public const int Clear = 1300;                       // 长边超过这么多，接口会再缩小，小字就糊了
+    /// 圈的线有多粗，图上的像素
+    public static float Thick(Bitmap shot) { return Math.Max(3, shot.Height / 300f); }
+    static void Ink(Graphics g, IEnumerable<IList<PointF>> marks, float thick) {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var p = new Pen(Marks.Pen, thick) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+            foreach (var s in marks) if (s.Count > 1) g.DrawLines(p, s.ToArray());
+    }
+    /// 给用户看的小图，长边不超过 most。再怎么缩小，圈的线也看得见
+    public static Bitmap Face(Pic p, Rectangle r, int most) {
+        double k = Math.Min(1, (double)most / Math.Max(r.Width, r.Height));
+        var b = new Bitmap(Math.Max(1, (int)(r.Width * k)), Math.Max(1, (int)(r.Height * k)), PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(b)) {
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear; // 每画一笔都要重做，比 Bicubic 快
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(p.Shot, new Rectangle(Point.Empty, b.Size), r, GraphicsUnit.Pixel);
+            g.ScaleTransform((float)k, (float)k);
+            g.TranslateTransform(-r.X, -r.Y);
+            Ink(g, p.Strokes, Math.Max(Thick(p.Shot), (float)(2 / k)));
+        }
+        return b;
     }
     /// 截出一块，带着圈画的线
     public static Bitmap Crop(Bitmap shot, Rectangle box, IEnumerable<IList<PointF>> marks) {
         var c = shot.Clone(box, PixelFormat.Format24bppRgb);
-        using (var g = Graphics.FromImage(c)) { g.TranslateTransform(-box.X, -box.Y); Ink(g, shot, marks); }
+        using (var g = Graphics.FromImage(c)) { g.TranslateTransform(-box.X, -box.Y); Ink(g, marks, Thick(shot)); }
         return c;
     }
     /// 要发的图，变成 data: 地址。whole：带上整个屏幕；box：再加这一块，小的放大；没有 box 就把整屏切成几块清楚的。都没有就是空的
@@ -93,7 +109,7 @@ static class Pictures {
         int most = cut.Count > 0 ? Clear : Longest;
         if (whole)
             using (var all = new Bitmap(shot)) {
-                using (var g = Graphics.FromImage(all)) Ink(g, shot, marks);
+                using (var g = Graphics.FromImage(all)) Ink(g, marks, Thick(shot));
                 o.Add(Encode(all, Math.Min(1, (double)most / Math.Max(all.Width, all.Height))));
             }
         foreach (var r in cut) using (var c = Crop(shot, r, marks)) o.Add(Encode(c, Grow(c, Clear, 2), Heavy / 3));
@@ -169,12 +185,13 @@ static class Pictures {
     }
 }
 
-/// 要发的一张图：哪个画面、发哪一块、圈了什么。整个屏幕时，圈的地方会另外放大一张
+/// 要发的一张图：哪个画面、发哪一块、圈了什么。
+/// 三种：屏幕上框住的一块、整个屏幕、用户贴进来的。后两种圈了重点时，圈的地方会另外放大一张
 class Pic {
     public readonly Bitmap Shot;
     public readonly Rectangle Area;
     public readonly IList<IList<PointF>> Strokes;
-    public readonly bool Whole;
+    public readonly bool Whole, Pasted;
 
     /// box：框住的地方；null 就是整个屏幕
     public Pic(Bitmap shot, Rectangle? box, IList<IList<PointF>> strokes) {
@@ -183,8 +200,46 @@ class Pic {
         Area = box ?? new Rectangle(Point.Empty, shot.Size);
         Strokes = strokes;
     }
-    /// 要单独放大的那一块
-    public Rectangle? Part { get { return Whole ? Marks.Around(Strokes, Shot.Size) : Area; } }
-    public List<string> Build() { return Pictures.Build(Shot, Part, Strokes, Whole); }
+    /// 贴进来的
+    public Pic(Bitmap pasted) : this(pasted, new Rectangle(Point.Empty, pasted.Size), new List<IList<PointF>>()) { Pasted = true; }
+
+    Rectangle? Ringed { get { return Marks.Around(Strokes, Shot.Size); } }
+    /// 要看清楚的那一块：框住的、贴的就是全部；整个屏幕时是圈的地方
+    public Rectangle? Part { get { return Whole ? Ringed : Area; } }
+    /// 贴的图太大，发过去会缩小，圈的地方就再单独放大一张
+    public bool Zooms { get { return Pasted && Ringed != null && Math.Max(Area.Width, Area.Height) > Pictures.Clear; } }
+    public List<string> Build() {
+        var o = Pictures.Build(Shot, Part, Strokes, Whole);
+        if (Zooms) o.AddRange(Pictures.Build(Shot, Ringed, Strokes, false));
+        return o;
+    }
     public List<string> Small() { return Pictures.Small(Shot, Part, Strokes); }
+}
+
+/// 从剪贴板拿图。只在用户要粘贴时才看
+static class Clips {
+    public static Func<bool> Has = () => Look(d => Shows(d)); // 自测时换掉
+    public static Func<Bitmap> Read = () => Look(d => Pick(d));
+
+    static T Look<T>(Func<Forms.IDataObject, T> see) {
+        try { var d = Forms.Clipboard.GetDataObject(); return d == null ? default(T) : see(d); }
+        catch (ExternalException) { return default(T); } // 别的软件正占着
+    }
+    /// 有图，而且没有文字。从表格里复制时两样都有，那是要贴文字
+    public static bool Shows(Forms.IDataObject d) {
+        return !d.GetDataPresent(Forms.DataFormats.UnicodeText) && (d.GetDataPresent("PNG") || d.GetDataPresent(Forms.DataFormats.Bitmap));
+    }
+    /// 有 PNG 就用 PNG，透明的地方才不会变黑。图是坏的就返回 null
+    public static Bitmap Pick(Forms.IDataObject d) {
+        try {
+            var png = d.GetData("PNG") as Stream;
+            using (var i = png != null ? Image.FromStream(png) : d.GetData(Forms.DataFormats.Bitmap) as Image) return i == null ? null : Flat(i);
+        } catch (ArgumentException) { return null; }
+    }
+    /// 透明的地方垫成白的
+    public static Bitmap Flat(Image i) {
+        var b = new Bitmap(i.Width, i.Height, PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(b)) { g.Clear(Color.White); g.DrawImage(i, new Rectangle(Point.Empty, b.Size)); }
+        return b;
+    }
 }

@@ -8,7 +8,6 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -20,9 +19,9 @@ class AskView : Grid {
     public readonly GdiBitmap Shot;
     public readonly List<IList<PointF>> Strokes = new List<IList<PointF>>();
     public readonly CheckBox All, Deep, Web;
-    public readonly StackPanel Thumbs = new StackPanel { Orientation = Orientation.Horizontal };
     public readonly Border Panel;
     public event Action<Draft> Send;
+    public event Action<Pic> Big; // 点开了一张小图
     public event Action Cancel;
 
     readonly double scale;
@@ -37,7 +36,7 @@ class AskView : Grid {
     readonly StackPanel chips = new StackPanel { Orientation = Orientation.Horizontal };
     readonly TranslateTransform shift = new TranslateTransform();
     readonly DispatcherTimer turn = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
-    readonly bool blank;
+    readonly bool blank, more;       // more：接着问，不是新的问题
     PointF? corner;                  // 正在拖的框，从哪个角开始
     System.Drawing.Rectangle trial;  // 正在拖的框
     bool inkLast, moved;             // inkLast：最后做的是圈画，不是打字；moved：用户自己挪过输入框
@@ -45,7 +44,9 @@ class AskView : Grid {
     string mood;
     int at;
 
+    public Field Field { get { return field; } }
     public TextBox Input { get { return field.Input; } }
+    public WrapPanel Thumbs { get { return field.Strip; } }
     public string Ghost { get { return field.Ghost.Text; } }
     /// 框住的地方，屏幕像素；null 就是没框。带上整个屏幕时不用框，直接画
     public System.Drawing.Rectangle? Box { get; private set; }
@@ -55,14 +56,16 @@ class AskView : Grid {
     /// 要单独放大的那一块：框住的地方；带整个屏幕时，是圈的地方
     public System.Drawing.Rectangle? Part { get { var s = Seen; return s == null ? null : s.Part; } }
     /// 有没有图要发。没有就是单纯提问
-    public bool Sees { get { return Box != null || Whole; } }
+    public bool Sees { get { return Seen != null || field.Pics.Count > 0; } }
 
-    /// scale：一个界面单位等于几个屏幕像素
-    public AskView(GdiBitmap shot, double scale, Settings set, Client with = null) {
+    /// scale：一个界面单位等于几个屏幕像素；rest：接着问时，已经写了一半的
+    public AskView(GdiBitmap shot, double scale, Settings set, Client with = null, Draft rest = null) {
         Shot = shot;
         this.scale = scale;
         with = with ?? new Client(set);
         blank = global::Shot.Blank(shot);
+        more = rest != null;
+        rest = rest ?? new Draft();
         ink = new Ink(Strokes, 1 / scale, PointF.Empty, 3.5);
         Width = shot.Width / scale;
         Height = shot.Height / scale;
@@ -76,13 +79,13 @@ class AskView : Grid {
 
         var pic = new Image { Source = Look.Source(shot), Width = Width, Height = Height, Stretch = Stretch.Fill };
         RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.NearestNeighbor);
-        tip = Hint(VerticalAlignment.Top, new Thickness(0, 16, 0, 0));
-        keys = Hint(VerticalAlignment.Bottom, new Thickness(0, 0, 0, 16));
+        tip = Look.Hint(VerticalAlignment.Top, new Thickness(0, 16, 0, 0));
+        keys = Look.Hint(VerticalAlignment.Bottom, new Thickness(0, 0, 0, 16));
         foreach (var e in new UIElement[] { pic, dim, edge, ink, tip, keys }) Children.Add(e);
 
         All = Look.Switch("整个屏幕", set.Whole);
-        Deep = Look.Switch("深度思考", with.CanThink && set.Think);
-        Web = Look.Switch("联网搜索", with.CanSearch && set.Search);
+        Deep = Look.Switch("深度思考", with.CanThink && (rest.Think ?? set.Think));
+        Web = Look.Switch("联网搜索", with.CanSearch && (rest.Search ?? set.Search));
         Switches(with);
         Panel = new Border {
             Child = Sheet.Frame(Body()), Width = Math.Min(784, Width - 20),
@@ -95,30 +98,19 @@ class AskView : Grid {
         Input.TextChanged += delegate { inkLast = false; };
         turn.Tick += delegate { if (Input.Text.Length == 0) Tip(true); };
         IsVisibleChanged += delegate { turn.IsEnabled = IsVisible; };
+        field.Dropped += Dismiss;
+        field.Big += p => { if (Big != null) Big(p); };
+        field.Changed += Refresh;
+        field.Give(rest);
         Refresh();
     }
     double Gap { get { return Math.Min(70, Height / 12); } } // 输入框离屏幕下边多远
-    static TextBlock Hint(VerticalAlignment side, Thickness margin) {
-        var t = Look.Text("", 13, Brushes.White);
-        t.HorizontalAlignment = HorizontalAlignment.Center;
-        t.VerticalAlignment = side;
-        t.Margin = margin;
-        t.IsHitTestVisible = false;
-        t.Effect = new DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.7 };
-        return t;
-    }
     /// 三个开关。接口做不到的变灰，说明原因
     void Switches(Client with) {
         All.ToolTip = "把整个屏幕也发过去";
         All.Margin = Deep.Margin = new Thickness(0, 0, 18, 0);
         Web.Margin = new Thickness(0, 0, 14, 0);
-        All.Click += delegate {
-            Box = null;
-            if (!Whole) ink.Wipe(); // 关掉时圈的线没处放，一起清掉
-            inkLast = Strokes.Count > 0;
-            Refresh();
-            Input.Focus();
-        };
+        All.Click += delegate { Switched(); };
         Deep.IsEnabled = with.CanThink;
         Deep.ToolTip = with.CanThink ? "先想清楚再回答，更准；关掉更快" : "这家接口的思考由服务商决定";
         ToolTipService.SetShowOnDisabled(Deep, true);
@@ -128,19 +120,27 @@ class AskView : Grid {
         ToolTipService.SetShowOnDisabled(Web, true);
         Web.Click += delegate { Tip(false); };
     }
+    void Switched() {
+        Box = null;
+        if (!Whole) ink.Wipe(); // 关掉时圈的线没处放，一起清掉
+        inkLast = Strokes.Count > 0;
+        Refresh();
+        Input.Focus();
+    }
+    /// 点了屏幕那张小图的 ×：框就不要了；是整个屏幕，就把开关关掉
+    void Dismiss() { All.IsChecked = false; Switched(); }
     /// 输入框那一块：上面是小图和打字的地方，下面是常用问题和开关
     UIElement Body() {
         var cross = Look.Button("Plain", "×", Quit);
         cross.FontSize = 20;
-        cross.ToolTip = "退出，什么都不发";
+        cross.ToolTip = more ? "回到答案，什么都不发" : "退出，什么都不发";
         cross.VerticalAlignment = VerticalAlignment.Top;
         cross.Margin = new Thickness(8, 0, -4, 0);
         DockPanel.SetDock(cross, Dock.Right);
-        Thumbs.VerticalAlignment = VerticalAlignment.Center;
         var top = new DockPanel();
-        foreach (var e in new UIElement[] { Thumbs, cross, field }) top.Children.Add(e);
+        foreach (var e in new UIElement[] { cross, field }) top.Children.Add(e);
 
-        foreach (string c in new[] { "解释一下", "总结", "怎么解决" }) {
+        foreach (string c in new[] { Draft.Explain, "总结", "怎么解决" }) {
             string word = c;
             var b = Look.Button("Chip", c, () => Go(word));
             b.FontSize = 13;
@@ -196,7 +196,7 @@ class AskView : Grid {
     public void Up() {
         if (corner != null) {
             corner = null;
-            if (!Marks.Small(trial)) { Box = trial; ink.Wipe(); inkLast = true; Clear(); }
+            if (!Marks.Small(trial)) { Box = trial; ink.Wipe(); inkLast = true; }
         } else if (ink.Drawing) { if (ink.End()) inkLast = true; } else return;
         Panel.Opacity = 1;
         ink.Visibility = Visibility.Visible;
@@ -224,9 +224,10 @@ class AskView : Grid {
     // ---- 显示 ----
     /// 换小提示。情况变了就从最要紧的那句说起，不然轮到下一句
     public void Tip(bool next) {
-        string m = Strokes.Count > 0 ? "圈" : Whole ? "全" : Box != null ? "框" : "空";
+        string m = Strokes.Count > 0 ? "圈" : Whole ? "全" : Box != null ? "框" : field.Pics.Count > 0 ? "贴" : "空";
         if (m != mood) { at = mood == null ? Tips.Start++ : 0; mood = m; } else if (next) at++;
-        var l = Tips.For(Box != null, Whole, Strokes.Count > 0, Deep.IsEnabled ? Deep.IsChecked : null, Web.IsEnabled ? Web.IsChecked : null);
+        var l = Tips.For(Box != null, Whole, Strokes.Count > 0, Deep.IsEnabled ? Deep.IsChecked : null, Web.IsEnabled ? Web.IsChecked : null,
+            field.Pics.Count > 0);
         field.Ghost.Text = l[at % l.Count];
         if (next) field.Ghost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(350)));
     }
@@ -248,20 +249,26 @@ class AskView : Grid {
     }
     void Refresh() {
         Paint(Box);
-        Thumbs.Children.Clear();
-        foreach (var c in Crops()) Thumbs.Children.Add(Look.Thumb(c, 36));
-        Thumbs.Visibility = Part != null ? Visibility.Visible : Visibility.Collapsed;
+        field.Show(Seen);
         chips.Visibility = Sees ? Visibility.Visible : Visibility.Hidden;
         Tip(false);
         tip.Text = blank ? "画面是一片纯色，可能没截到。游戏请改成“无边框窗口”再试"
             : Whole ? "按住鼠标直接圈出重点；不圈也行"
+            : Box == null && field.Pics.Count > 0 ? "贴的图点开能圈重点；也可以按住鼠标，在屏幕上再框一块"
             : Box == null ? "按住鼠标拖一个框，选出想问的地方；不框就是单纯提问"
             : "在框里按住鼠标，圈出重点；在框外重新拖，就换个地方";
-        string undo = Strokes.Count > 0 ? "　　Ctrl+Z 撤销一笔" : Box != null ? "　　Ctrl+Z 取消框选" : "";
-        keys.Text = "Enter 发送" + undo + "　　Esc 退出，什么都不发";
+        string undo = Strokes.Count > 0 ? "　　Ctrl+Z 撤销一笔" : Box != null ? "　　Ctrl+Z 取消框选" : "　　Ctrl+V 贴图";
+        keys.Text = "Enter 发送" + undo + "　　Esc " + (more ? "回到答案" : "退出") + "，什么都不发";
+        if (Box != null) { UpdateLayout(); Clear(); } // 小图会把输入框撑高
     }
-    /// 要单独放大的那一块，带着圈画的线
-    List<ImageSource> Crops() { var s = Seen; return s == null ? new List<ImageSource>() : Look.Crops(s); }
+    /// 小图点开圈过了：屏幕上和小图上的线都重画
+    public void Redraw() {
+        ink.Redraw();
+        field.Redraw();
+        inkLast = Strokes.Count > 0;
+        Refresh();
+        Input.Focus();
+    }
 
     // ---- 发送 ----
     /// 按键。输入法正在选字时，Enter 和 Esc 归输入法，不会走到这里
@@ -272,14 +279,15 @@ class AskView : Grid {
         else if (undo && (inkLast || Input.Text.Length == 0)) e.Handled = Undo();
     }
     public void Quit() { if (Cancel != null) Cancel(); }
-    /// word：点了哪个常用问题。已经打了字的话，一起带上。有图又没打字，就是让它解释
+    /// word：点了哪个常用问题。已经打了字的话，一起带上
     public void Go(string word) {
         string s = field.Text;
         if (word != null) s = s.Length == 0 ? word : word + "：" + s;
-        if (s.Length == 0 && Sees) s = "解释一下";
+        if (s.Length == 0 && Sees) s = Draft.Explain;
         if (s.Length == 0) { Input.Focus(); return; }
         var d = new Draft { Text = s, Think = Deep.IsChecked, Search = Web.IsChecked };
-        if (Sees) d.Pics.Add(Seen);
+        if (Seen != null) d.Pics.Add(Seen);
+        d.Pics.AddRange(field.Pics);
         if (Send != null) Send(d);
     }
 }

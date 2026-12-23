@@ -37,6 +37,9 @@ class Chat {
         };
     }
     public bool Any { get { return talk.Count > 0; } }
+    /// 这次对话现在用的开关
+    public bool Think { get { return think; } }
+    public bool Search { get { return search; } }
     /// 界面上写的进度，对应小人在演什么
     public static Doing Now(string doing) {
         return doing.StartsWith("正在写") ? Doing.Write
@@ -58,16 +61,23 @@ class Chat {
         var t = new Turn { Question = d.Text };
         talk.Add(t);
         answer.Begin(t, d.Pics.SelectMany(Look.Crops));
-        if (d.Pics.Count > 0) Show(t, d.Pics[0], now);
+        if (d.Pics.Count > 0) Show(t, d.Pics);
         Run();
     }
-    /// 图要放大、压缩，放到后台，发送前再做
-    static void Show(Turn t, Pic p, Record r) {
-        t.Whole = p.Whole;
-        t.Marked = p.Strokes.Count > 0;
-        t.Tiled = p.Whole && p.Part == null;
+    /// 图要放大、压缩，放到后台，发送前再做。屏幕上来的在前，贴的在后
+    static void Show(Turn t, List<Pic> pics) {
+        var screen = pics.FirstOrDefault(p => !p.Pasted);
+        t.Whole = screen != null && screen.Whole;
+        t.Tiled = t.Whole && screen.Part == null;
+        t.Marked = pics.Any(p => p.Strokes.Count > 0);
         t.Load = () => {
-            using (p.Shot) { r.Pictures = p.Small(); t.Pictures = p.Build(); }
+            foreach (var p in pics.OrderBy(p => p.Pasted))
+                using (p.Shot) {
+                    t.Small.AddRange(p.Small());
+                    t.Pictures.AddRange(p.Build());
+                    if (p.Pasted) t.Pasted.Add(false);
+                    if (p.Zooms) t.Pasted.Add(true);
+                }
         };
     }
     async void Run() {
@@ -115,7 +125,7 @@ class Chat {
         if (now == null) return;
         var said = talk.Where(t => t.Answer.Length > 0).Select(Said.From).ToList();
         if (said.Count == 0) return;
-        now.Turns = said;
+        now.Keep(said);
         now.When = DateTime.UtcNow.Ticks;
         if (!Past.Save(now)) answer.Tell("历史没存上，看看程序所在的文件夹能不能写");
     }
@@ -128,7 +138,7 @@ class Chat {
         talk.AddRange(r.Talk());
         search = set.Search;
         think = set.Think;
-        answer.Load(r, talk);
+        answer.Load(talk);
     }
     /// 历史删掉了（null 是全部）。正好是现在这次，就把它也清掉，不然接着问又会存回来。返回是不是
     public bool Forget(Record r) {

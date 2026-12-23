@@ -35,6 +35,8 @@ static class Look {
 <Style x:Key='Plain' TargetType='ButtonBase'><Setter Property='Foreground' Value='#737986'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Border Background='Transparent' Padding='6,3,6,3'><ContentPresenter VerticalAlignment='Center' HorizontalAlignment='Center'/></Border></ControlTemplate></Setter.Value></Setter><Style.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter Property='Foreground' Value='#23262D'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter Property='Foreground' Value='#FF5C35'/></Trigger></Style.Triggers></Style>
 <Style x:Key='Item' TargetType='ButtonBase'><Setter Property='Foreground' Value='#23262D'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Border x:Name='b' CornerRadius='10' Background='Transparent' Padding='10,8,4,8'><ContentPresenter VerticalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='#F3F1EB'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='Background' Value='#F3F1EB'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Round' TargetType='ButtonBase'><Setter Property='Width' Value='36'/><Setter Property='Height' Value='36'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Grid><Ellipse x:Name='e' Fill='#FF5C35'/><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Grid><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='e' Property='Fill' Value='#E94A24'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='e' Property='Stroke' Value='#23262D'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key='Bare' TargetType='ButtonBase'><Setter Property='Cursor' Value='Hand'/><Setter Property='Focusable' Value='False'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Border x:Name='b' Background='Transparent'><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.35'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key='Drop' TargetType='ButtonBase'><Setter Property='Width' Value='18'/><Setter Property='Height' Value='18'/><Setter Property='Cursor' Value='Hand'/><Setter Property='Focusable' Value='False'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Grid><Ellipse x:Name='e' Fill='White' Stroke='#C9C6BE'/><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Grid><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='e' Property='Stroke' Value='#23262D'/><Setter TargetName='e' Property='Fill' Value='#F3F1EB'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Switch' TargetType='CheckBox'><Setter Property='Foreground' Value='#737986'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'><StackPanel Orientation='Horizontal' Background='Transparent'><ContentPresenter VerticalAlignment='Center' Margin='0,0,7,0'/><Border x:Name='b' Width='30' Height='17' CornerRadius='8.5' Background='#CFCCC4' VerticalAlignment='Center'><Ellipse x:Name='d' Width='13' Height='13' Fill='White' HorizontalAlignment='Left' Margin='2,0,2,0'/></Border></StackPanel>
  <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='b' Property='Background' Value='#23262D'/><Setter TargetName='d' Property='HorizontalAlignment' Value='Right'/><Setter Property='Foreground' Value='#23262D'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='Background' Value='#FF5C35'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.45'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Box' TargetType='Control'><Setter Property='Height' Value='34'/><Setter Property='Foreground' Value='#23262D'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Control'><Border x:Name='b' CornerRadius='8' BorderThickness='1' BorderBrush='#E4E2DC' Background='White' Padding='10,0,10,0'><ScrollViewer x:Name='PART_ContentHost' VerticalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='#FF5C35'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
@@ -67,13 +69,14 @@ static class Look {
             Style = Get("Switch"), Content = s, FontSize = 13, IsChecked = on, VerticalAlignment = VerticalAlignment.Center
         };
     }
-    public static Path Icon(string data, double size) {
+    public static Path Icon(string data, double size, Brush c = null, double thick = 2.2) {
         return new Path {
-            Data = Geometry.Parse(data), Stroke = Brushes.White, StrokeThickness = 2.2, StrokeStartLineCap = PenLineCap.Round,
+            Data = Geometry.Parse(data), Stroke = c ?? Brushes.White, StrokeThickness = thick, StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Width = size, Height = size, Stretch = Stretch.Uniform
         };
     }
-    public const string Up = "M8,14 V2 M3,7 L8,2 L13,7";
+    public const string Up = "M8,14 V2 M3,7 L8,2 L13,7", Cross = "M0,0 L8,8 M8,0 L0,8",
+        Snap = "M1,5 V1 H5 M12,1 H16 V5 M16,12 V16 H12 M5,16 H1 V12 M5,8.5 H12 M8.5,5 V12"; // Snap：取景框里一个加号
     public static T At<T>(T e, int row, int col) where T : UIElement { Grid.SetRow(e, row); Grid.SetColumn(e, col); return e; }
     public static StackPanel Row(params UIElement[] a) {
         var p = new StackPanel { Orientation = Orientation.Horizontal };
@@ -117,12 +120,13 @@ static class Look {
             return s;
         } finally { b.UnlockBits(d); }
     }
-    /// 给用户看的小图：框住或圈住的那一块，带着圈画的线
+    /// 问题旁边的小图：框住、圈住或贴的那一块，带着圈画的线。放上去能看大一点，所以不缩得太小
     public static List<ImageSource> Crops(Pic p) {
         var o = new List<ImageSource>();
-        if (p.Part != null) using (var c = Pictures.Crop(p.Shot, p.Part.Value, p.Strokes)) o.Add(Source(c));
+        if (p.Part != null) o.Add(Face(p, p.Part.Value, 1040));
         return o;
     }
+    public static BitmapSource Face(Pic p, System.Drawing.Rectangle r, int most) { using (var b = Pictures.Face(p, r, most)) return Source(b); }
     /// 存下来的小图
     public static ImageSource Open(string data) {
         try {
@@ -139,12 +143,39 @@ static class Look {
     /// 框住的部分，做成一小块。鼠标放上去看大的
     public static UIElement Thumb(ImageSource s, double high) {
         double w = Math.Max(30, Math.Min(150, s.Width / s.Height * (high - 2)));
+        var face = new ImageBrush(s) { Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Left };
+        RenderOptions.SetBitmapScalingMode(face, BitmapScalingMode.HighQuality);
         return new Border {
             ToolTip = new Image { Source = s, MaxWidth = 520, MaxHeight = 400, StretchDirection = StretchDirection.DownOnly },
             Height = high, Width = w + 2, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1.2), BorderBrush = Mark,
             Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
-            Background = new ImageBrush(s) { Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Left }
+            Background = face
         };
+    }
+    /// 输入框里的小图：点一下打开，右上角的 × 去掉
+    public static UIElement Card(ImageSource s, double high, Action open, Action drop) {
+        var pic = (FrameworkElement)Thumb(s, high);
+        pic.ToolTip = "点开放大，圈重点";
+        pic.Margin = new Thickness(0, 6, 7, 0);
+        var face = Button("Bare", pic, open);
+        var x = Button("Drop", Icon(Cross, 7, Ink, 1.3), drop);
+        x.ToolTip = "去掉这张图";
+        x.HorizontalAlignment = HorizontalAlignment.Right;
+        x.VerticalAlignment = VerticalAlignment.Top;
+        var g = new Grid { Margin = new Thickness(0, 0, 5, 6) };
+        g.Children.Add(face);
+        g.Children.Add(x);
+        return g;
+    }
+    /// 写在画面上的白字，带点影子
+    public static TextBlock Hint(VerticalAlignment side, Thickness margin) {
+        var t = Text("", 13, Brushes.White);
+        t.HorizontalAlignment = HorizontalAlignment.Center;
+        t.VerticalAlignment = side;
+        t.Margin = margin;
+        t.IsHitTestVisible = false;
+        t.Effect = new DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.7 };
+        return t;
     }
     public static bool Shift { get { return (Keyboard.Modifiers & ModifierKeys.Shift) != 0; } }
 }

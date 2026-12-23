@@ -54,7 +54,7 @@ class PastView : Grid {
             del.FontSize = 14;
             del.ToolTip = "删掉这一条";
             DockPanel.SetDock(del, Dock.Right);
-            var row = new DockPanel(); row.Children.Add(del); var pic = r.Pictures.Select(Look.Open).FirstOrDefault(p => p != null);
+            var row = new DockPanel(); row.Children.Add(del); var pic = r.Faces.Select(Look.Open).FirstOrDefault(p => p != null);
             var hold = new Grid { Width = 72, Margin = new Thickness(0, 0, 12, 0) };
             if (pic != null)
                 hold.Children.Add(
@@ -68,7 +68,7 @@ class PastView : Grid {
                     new Border {
                         Height = 44, CornerRadius = new CornerRadius(7), Background = Look.Soft,
                         Child = new TextBlock {
-                            Text = r.Turns[0].Seen ? "整屏" : "文字", FontSize = 12, Foreground = Look.Mute,
+                            Text = r.Seen ? "整屏" : "文字", FontSize = 12, Foreground = Look.Mute,
                             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
                         }
                     });

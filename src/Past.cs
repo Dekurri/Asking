@@ -9,21 +9,24 @@ using System.Web.Script.Serialization;
 
 /// 存下来的一问一答
 class Said {
-    // Seen：当时附了图（以前的记录都附了）
+    // Seen：当时附了图（以前的记录都附了，只看第一问的）；Shown：后面几问的，以前没有，就当没附
     public string Question = "", Answer = "", Note = "";
+    public List<string> Pictures = new List<string>(); // 这一问的小图。第一问的存在 Record 里，和以前一样
     public List<Source> Sources = new List<Source>();
     public List<string> Words = new List<string>();
     public int ByPicture, Opened;
-    public bool Seen = true;
+    public bool Seen = true, Shown;
     public static Said From(Turn t) {
+        bool had = t.Pictures.Count > 0 || t.Lost;
         return new Said {
             Question = t.Question, Answer = t.Answer, Note = t.Note, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture,
-            Opened = t.Opened, Seen = t.Pictures.Count > 0 || t.Lost
+            Opened = t.Opened, Seen = had, Shown = had, Pictures = t.Small
         };
     }
-    public Turn Back(bool lost) {
+    public Turn Back(bool lost, List<string> small = null) {
         var t = new Turn {
-            Question = Question, Note = Note, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost
+            Question = Question, Note = Note, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost,
+            Small = small ?? new List<string>()
         };
         t.Add(Answer);
         return t;
@@ -33,10 +36,22 @@ class Said {
 /// 一次对话
 class Record {
     public string Id = ""; public long When; // 最后一次问答的时间，UTC
-    public List<string> Pictures = new List<string>(); public List<Said> Turns = new List<Said>(); // Pictures：框住的小图，data: 地址
+    public List<string> Pictures = new List<string>(); // 第一问的小图，data: 地址
+    public List<Said> Turns = new List<Said>();
     [ScriptIgnore] public DateTime Local { get { return new DateTime(When, DateTimeKind.Utc).ToLocalTime(); } }
     /// 找回对话。当时的图没有存，要告诉模型看不到了
-    public List<Turn> Talk() { return Turns.Select((s, i) => s.Back(i == 0 && s.Seen)).ToList(); }
+    public List<Turn> Talk() {
+        return Turns.Select((s, i) => i == 0 ? s.Back(s.Seen, Pictures) : s.Back(s.Shown, s.Pictures)).ToList();
+    }
+    /// 记下说过的。第一问的小图放在外面
+    public void Keep(List<Said> said) {
+        Turns = said;
+        Pictures = said[0].Pictures;
+        said[0].Pictures = new List<string>();
+    }
+    /// 列表里用的小图：最早的那张
+    public IEnumerable<string> Faces { get { return Pictures.Concat(Turns.SelectMany(s => s.Pictures)); } }
+    public bool Seen { get { return Turns[0].Seen || Turns.Any(s => s.Shown); } }
 }
 
 static class Past {
