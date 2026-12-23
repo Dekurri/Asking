@@ -5,7 +5,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -21,6 +20,7 @@ class Hub {
     public readonly Pet pet;
     public readonly Chat chat;
     public Sheet answerWin, deskWin;
+    public Sizer sizer; // 答案窗口的大小
     public Window ask, big; // big：点开的大图
     public AskView view;
     public MarkView mark;
@@ -280,31 +280,26 @@ class Hub {
     }
 
     // ---- 答案窗口 ----
+    const double Rim = Sheet.Edge * 2;
     /// 答案放右边；框的地方在右边时就放左边，不挡住
     void Place(System.Drawing.Rectangle screen, System.Drawing.Rectangle area) {
         if (answerWin == null) MakeAnswer();
-        double w = screen.Width / scale, h = screen.Height / scale;
+        double w = screen.Width / scale, h = screen.Height / scale, wide = Math.Min(set.Wide + Rim, w), high = Math.Min(set.High + Rim, h);
         bool right = area.IsEmpty || area.X + area.Width / 2 < screen.Width / 2;
-        answerWin.Height = Math.Min(answerWin.Height, h);
-        answerWin.Left = screen.X / scale + (right ? w - answerWin.Width - 14 : 14);
-        answerWin.Top = screen.Y / scale + Math.Max(0, (h - answerWin.Height) / 2 - 10);
+        sizer.Put(new Rect(
+            screen.X / scale + (right ? w - wide - 14 : 14), screen.Y / scale + Math.Max(0, (h - high) / 2 - 10), wide, high));
     }
     void MakeAnswer() {
-        const double Rim = Sheet.Edge * 2;
         answerWin = new Sheet(pages, "Asking") {
-            Topmost = true, ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual,
-            Width = set.Wide + Rim, Height = set.High + Rim
+            Topmost = true, ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual
         };
-        var grip = new Thumb {
-            Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(Sheet.Edge), Cursor = Cursors.SizeNWSE, Opacity = 0
+        sizer = new Sizer(answerWin, scale, set.Tall);
+        sizer.Done += () => {
+            set.Tall = sizer.Tall;
+            set.Wide = answerWin.Width - Rim;
+            if (!set.Tall) set.High = answerWin.Height - Rim;
+            set.Save();
         };
-        ((Grid)answerWin.Content).Children.Add(grip);
-        grip.DragDelta += (o, e) => {
-            answerWin.Width = Math.Max(380, answerWin.Width + e.HorizontalChange);
-            answerWin.Height = Math.Max(340, answerWin.Height + e.VerticalChange);
-        };
-        grip.DragCompleted += delegate { set.Wide = answerWin.Width - Rim; set.High = answerWin.Height - Rim; set.Save(); };
     }
     void ShowAnswer() { if (answerWin != null) Raise(false); }
     void Raise(bool old) {

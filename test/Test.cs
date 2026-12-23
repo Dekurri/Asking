@@ -283,7 +283,7 @@ static class Test {
         var early = Q("停"); early.Clear(); mv.Begin(early, null); mv.Working(true, ""); early.Mull("想到一半"); mv.Refresh(); Click(mv.HeadButton); mv.Refresh(); Is("想的时候也能自己收起", mv.Flow == null && mv.Minds); early.Note = "停下了。"; mv.Finish(null); Is("没想完就停：不写时间", mv.Head == "思考过程　▸", mv.Head); mv.Wipe(); Is("再试一次时清掉旧的思考", !mv.Minds); set.ShowThought = false; early.Mull("又想"); mv.Refresh(); Is("设置里关了就不显示", !mv.Minds); set.ShowThought = true;
 
         var doc = new System.Windows.Documents.FlowDocument(); Prose.Fill(doc, "前面\n```\nx=1\n```\n后面", 14, null); string got = new System.Windows.Documents.TextRange(doc.ContentStart, doc.ContentEnd).Text; Is("代码前后的顺序不乱", got.IndexOf("前面") < got.IndexOf("x=1") && got.IndexOf("x=1") < got.IndexOf("后面"), got);
-        string file = Settings.Where = Path.Combine(dir, "settings-test.json"); File.Delete(file); var f = new Fake(); set = new Settings(); Is("什么都不预填", set.Now.Url == "" && set.Now.Model == "" && !set.Now.Ready); var c = new Client(set) { Who = u => "deepseek" }; var d = new SetView(set) { Hotkey = (m, vk) => vk != 0x79 }; Boot.Name = "Asking-test"; try { Boot.Set(false); d.Fill(); int told = 0; d.Pet += () => told++; Is("自己走动默认关", d.WalkBox.IsChecked == false && d.WalkBox.IsEnabled); d.WalkBox.IsChecked = true; Click2(d.WalkBox); Is("打开走动：存下来，马上生效", Settings.Load().Walk && told == 1); d.WalkBox.IsChecked = false; Click2(d.WalkBox); Is("开机启动默认关", d.BootBox.IsChecked == false && !Boot.On); d.BootBox.IsChecked = true; Click2(d.BootBox); Is("打开就记上，带安静参数", Boot.On && d.BootBox.IsChecked == true && ((string)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", "")).EndsWith("test.exe\" -quiet")); d.BootBox.IsChecked = false; Click2(d.BootBox); Is("关掉就删干净", !Boot.On && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", null) == null); } finally { Boot.Set(false); } Is("版本号", Boot.Version == "1.3.1", Boot.Version); Draw(Sheet.Frame(d), 640, 780, "settings-empty"); Free(d); Is("第一次打开：先选哪家", Word(d, "Gemini") != null && Word(d, "其他") != null && Word(d, "保存并测试") == null); Click(Word(d, "其他"));
+        string file = Settings.Where = Path.Combine(dir, "settings-test.json"); File.Delete(file); var f = new Fake(); set = new Settings(); Is("什么都不预填", set.Now.Url == "" && set.Now.Model == "" && !set.Now.Ready); var c = new Client(set) { Who = u => "deepseek" }; var d = new SetView(set) { Hotkey = (m, vk) => vk != 0x79 }; Boot.Name = "Asking-test"; try { Boot.Set(false); d.Fill(); int told = 0; d.Pet += () => told++; Is("自己走动默认关", d.WalkBox.IsChecked == false && d.WalkBox.IsEnabled); d.WalkBox.IsChecked = true; Click2(d.WalkBox); Is("打开走动：存下来，马上生效", Settings.Load().Walk && told == 1); d.WalkBox.IsChecked = false; Click2(d.WalkBox); Is("开机启动默认关", d.BootBox.IsChecked == false && !Boot.On); d.BootBox.IsChecked = true; Click2(d.BootBox); Is("打开就记上，带安静参数", Boot.On && d.BootBox.IsChecked == true && ((string)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", "")).EndsWith("test.exe\" -quiet")); d.BootBox.IsChecked = false; Click2(d.BootBox); Is("关掉就删干净", !Boot.On && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", null) == null); } finally { Boot.Set(false); } Is("版本号", Boot.Version == "1.3.2", Boot.Version); Draw(Sheet.Frame(d), 640, 780, "settings-empty"); Free(d); Is("第一次打开：先选哪家", Word(d, "Gemini") != null && Word(d, "其他") != null && Word(d, "保存并测试") == null); Click(Word(d, "其他"));
         Is("没地址不让存", d.Shops.Store() == "还没填接口地址。", d.Shops.Store()); d.Shops.Enter("https://a.com", "m", ""); Is("没 Key 不让存", d.Shops.Store() == "还没填 Key。", d.Shops.Store()); d.Shops.Enter("http://a.com", "m", "k"); Is("地址不对会说", d.Shops.Store().Contains("https")); d.Shops.Enter("https://api.deepseek.com", "deepseek-flash", KEY); Is("存下来", d.Shops.Store() == null && File.Exists(file)); Is("文件里没有明文 Key", !File.ReadAllText(file).Contains(KEY)); var back = Settings.Load(); Is("再打开还在", back.Now.GetKey() == KEY && back.Now.Model == "deepseek-flash" && back.Vk == 0x78);
         Is("默认显示思考过程", back.ShowThought && d.ShowBox.IsChecked == true); d.ShowBox.IsChecked = false; Click2(d.ShowBox); Is("关掉显示会记住", !set.ShowThought && !Settings.Load().ShowThought); set.ShowThought = true;
         Is("默认人民币，能换成美元", back.Coin == "CNY" && d.Coin[0].IsChecked == true); d.Coin[1].IsChecked = true; Is("换了货币会记住", set.Coin == "USD" && Settings.Load().Coin == "USD"); d.Fill(); Is("再打开还是美元", d.Coin[1].IsChecked == true);
@@ -645,10 +645,138 @@ static class Test {
         using (var f = File.Create(Path.Combine(dir, name + ".png"))) e.Save(f);
     }
 
+    /// 答案窗口拉大拉小：八个方向、最小、记住、一下拉满再变回来
+    static void Size(Bitmap shot) {
+        if (Process.GetCurrentProcess().SessionId != 0) { log.WriteLine("跳过：这里有桌面，不弹窗"); return; }
+        Settings.Where = Path.Combine(dir, "settings-size.json");
+        Past.Where = Path.Combine(dir, "history-size");
+        if (Directory.Exists(Past.Where)) Directory.Delete(Past.Where, true);
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var f = new Fake { PurseCode = "500 X" };
+        f.Reply = (n, s) => Fake.Sse(s, Fake.D("答"), Fake.End, "[DONE]");
+        var set = new Settings { Now = { Model = "m" } };
+        set.Now.SetKey(KEY);
+        set.Now.Url = f.Url;
+        Func<Settings, Hub> open = s => {
+            var x = new Hub(s) {
+                Hot = (m, v) => true,
+                Grab = r => new Bitmap(shot, r.Size).Clone(new Rectangle(System.Drawing.Point.Empty, r.Size), System.Drawing.Imaging.PixelFormat.Format24bppRgb)
+            };
+            x.client.Purse = u => new Uri(new Uri(f.Url), "/user/balance");
+            x.Open(true);
+            x.ShowPast();
+            Pump(150);
+            return x;
+        };
+        var hub = open(set);
+        var w = hub.answerWin;
+        var mouse = new System.Windows.Point(500, 300);
+        hub.sizer.Mouse = () => mouse;
+        // 真的在屏幕上占了哪里
+        Func<Rect> real = () => {
+            var p = w.PointToScreen(new System.Windows.Point(0, 0));
+            return new Rect(p.X / hub.Scale, p.Y / hub.Scale, w.ActualWidth, w.ActualHeight);
+        };
+        Func<Rect, Rect, bool> same = (a, b) =>
+            Math.Abs(a.Left - b.Left) < 1.5 && Math.Abs(a.Top - b.Top) < 1.5 && Math.Abs(a.Right - b.Right) < 1.5 && Math.Abs(a.Bottom - b.Bottom) < 1.5;
+        Action<int, int, double, double> pull = (x, y, dx, dy) => {
+            var g = hub.sizer.Grips.First(t => (Vector)t.Tag == new Vector(x, y));
+            g.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0));
+            for (int i = 0; i < 2; i++) { // 分两下拖，看会不会越拖越偏
+                mouse.Offset(dx / 2, dy / 2);
+                g.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(dx / 2, dy / 2));
+                Pump(20);
+            }
+            g.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(dx, dy, false));
+            Pump(30);
+        };
+        var bad8 = new List<string>();
+        foreach (var x in new[] { -1, 0, 1 }) foreach (var y in new[] { -1, 0, 1 }) {
+            if (x == 0 && y == 0) continue;
+            var r = real();
+            pull(x, y, x * 40, y * -30);
+            var want = new Rect(new System.Windows.Point(r.Left + (x < 0 ? -40 : 0), r.Top + (y < 0 ? 30 : 0)), new System.Windows.Point(r.Right + (x > 0 ? 40 : 0), r.Bottom - (y > 0 ? 30 : 0)));
+            if (!same(real(), want)) bad8.Add(x + "," + y + "：" + real() + " 应该是 " + want);
+            pull(x, y, x * -40, y * 30);
+            if (!same(real(), r)) bad8.Add(x + "," + y + " 拉回去：" + real() + " 应该是 " + r);
+        }
+        Is("八个方向都能拉，对面不动", bad8.Count == 0, string.Join("；", bad8));
+        var old = real();
+        pull(-1, -1, 3000, 3000);
+        Is("太小就停住，右下角不动", same(real(), new Rect(old.Right - Sizer.Narrow, old.Bottom - Sizer.Short, Sizer.Narrow, Sizer.Short)), real());
+        pull(-1, -1, Sizer.Narrow - 620, Sizer.Short - 560);
+        Is("大小存下来", Math.Abs(Settings.Load().Wide - (620 - Sheet.Edge * 2)) < 1.5 && Math.Abs(Settings.Load().High - (560 - Sheet.Edge * 2)) < 1.5 && !Settings.Load().Tall, Settings.Load().Wide + " " + Settings.Load().High);
+
+        hub.past.UpdateLayout();
+        Func<double, double, object> hit = (x, y) => w.InputHitTest(new System.Windows.Point(x, y));
+        Func<object, Edge2> what = o => new Edge2(o);
+        double e0 = Sheet.Edge, W = w.ActualWidth, H = w.ActualHeight;
+        Is("边和角都抓得到，里外都行", new[] { hit(e0 - 3, H / 2), hit(e0 + 1, H / 2), hit(W - e0 + 3, H / 2), hit(W / 2, e0 - 3), hit(W / 2, H - e0 + 3) }.All(o => what(o).Side != null && (what(o).Side.Value.X == 0 || what(o).Side.Value.Y == 0))
+            && what(hit(e0 + 4, e0 + 4)).Side == new Vector(-1, -1) && what(hit(W - e0 - 12, H - e0 - 12)).Side == new Vector(1, 1) && what(hit(W - e0 - 4, e0 + 4)).Side == new Vector(1, -1));
+        var cross = Key1(hub.past, "×");
+        var mid = cross.TranslatePoint(new System.Windows.Point(cross.ActualWidth / 2, cross.ActualHeight / 2), w);
+        Is("没挡住 × 和里面的字", what(hit(mid.X, mid.Y)).Side == null && what(hit(W / 2, H / 2)).Side == null);
+
+        var work = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
+        double top = work.Top / hub.Scale, low = work.Bottom / hub.Scale;
+        Func<bool> full = () => Math.Abs(real().Top + Sheet.Edge - Sizer.Gap - top) < 1.5 && Math.Abs(real().Bottom - Sheet.Edge + Sizer.Gap - low) < 1.5;
+        old = real();
+        hub.sizer.Full();
+        Pump(60);
+        Is("一下拉到和屏幕一样高，宽窄不变", full() && Math.Abs(real().Width - old.Width) < 1.5 && Math.Abs(real().Left - old.Left) < 1.5 && Settings.Load().Tall, real() + " 屏幕 " + work);
+        hub.sizer.Full();
+        Pump(60);
+        Is("再来一下变回来", same(real(), old) && !Settings.Load().Tall, real() + " 应该是 " + old);
+        hub.sizer.Full();
+        pull(-1, 0, -50, 0);
+        Is("拉满时只拉宽：还是满的", full() && Math.Abs(real().Width - old.Width - 50) < 1.5 && Settings.Load().Tall && Math.Abs(Settings.Load().High - (560 - Sheet.Edge * 2)) < 1.5, real());
+        hub.Start();
+        Pump(80);
+        hub.view.Go("问");
+        Until(() => !hub.answer.Busy, 5000);
+        Is("问新的也还是满的", full() && hub.answer.IsVisible, real());
+        pull(0, 1, 0, -100);
+        Is("自己拉矮了就不算满，按拉的记", !full() && !Settings.Load().Tall && Math.Abs(Settings.Load().High + Sheet.Edge * 2 - real().Height) < 1.5, real());
+
+        // 先看那个位置点到的是什么，再在它上面按一下，第 n 下
+        var nth = typeof(MouseButtonEventArgs).GetField("_count", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Action<double, double, int> press = (x, y, n) => {
+            var e = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.MouseDownEvent };
+            nth.SetValue(e, n);
+            ((UIElement)hit(x, y)).RaiseEvent(e);
+            Pump(60);
+        };
+        press(w.ActualWidth / 2, Sheet.Edge + 20, 1);
+        Is("只点一下没反应", !full(), real());
+        press(w.ActualWidth / 2, Sheet.Edge + 20, 2);
+        Is("双击顶上空白处：拉满", full(), real());
+        press(w.ActualWidth / 2, w.ActualHeight / 2, 2);
+        Is("双击别处没反应", full(), real());
+        var again = open(Settings.Load());
+        w = again.answerWin;
+        Is("关掉程序再打开，还是满的", full(), real());
+        again.sizer.Full();
+        Pump(60);
+        Is("还能变回原来的高矮", !full() && Math.Abs(real().Height - Settings.Load().High - Sheet.Edge * 2) < 1.5 && real().Top >= top - 1.5, real());
+        Sheet.Leaving = true;
+        again.Shut();
+        hub.Shut();
+        File.Delete(Settings.Where);
+        if (Directory.Exists(Past.Where)) Directory.Delete(Past.Where, true);
+    }
+    /// 点到的是不是能拉的边。Side：哪一边，null 就不是
+    class Edge2 {
+        public readonly Vector? Side;
+        public Edge2(object o) {
+            for (var d = o as DependencyObject; d != null && Side == null; d = VisualTreeHelper.GetParent(d))
+                if (d is System.Windows.Controls.Primitives.Thumb && ((FrameworkElement)d).Tag is Vector) Side = (Vector)((FrameworkElement)d).Tag;
+        }
+    }
+
     [STAThread] static int Main(string[] a) {
-        dir = AppDomain.CurrentDomain.BaseDirectory; string half = a.Length > 0 ? a[0] : ""; var others = new Dictionary<string, Process>(); if (half == "") foreach (string x in new[] { "2", "3", "4", "5" }) others[x] = Process.Start(new ProcessStartInfo(typeof(Test).Assembly.Location, x) { UseShellExecute = false }); /* 分几路同时跑，互相不共用文件 */
+        dir = AppDomain.CurrentDomain.BaseDirectory; string half = a.Length > 0 ? a[0] : ""; var others = new Dictionary<string, Process>(); if (half == "") foreach (string x in new[] { "2", "3", "4", "5", "6" }) others[x] = Process.Start(new ProcessStartInfo(typeof(Test).Assembly.Location, x) { UseShellExecute = false }); /* 分几路同时跑，互相不共用文件 */
         log = new StreamWriter(Path.Combine(dir, "result" + half + ".txt"), false, new UTF8Encoding(false)); Native.SetProcessDPIAware(); SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        using (var raw = new Bitmap(Path.Combine(dir, "screen.png"))) using (var shot = raw.Clone(new Rectangle(0, 0, raw.Width, raw.Height), System.Drawing.Imaging.PixelFormat.Format24bppRgb)) if (half == "2") Part("整个程序", () => Whole(shot)); else if (half == "3") Part("后台回答", () => Behind(shot)); else if (half == "4") { Part("界面", () => Ui(shot)); Part("贴图", () => Paste(shot)); } else if (half == "5") { Part("换模型", () => Swap(shot)); Part("三家的格式和模型列表", Kinds); } else { Part("OpenAI 格式", Api); Part("Anthropic 格式", Anth); Part("余额", Purse); Part("图片", () => Pics(shot)); Part("历史", () => Store(shot)); Part("剧情", Tale); Part("小人", Figure); }
+        using (var raw = new Bitmap(Path.Combine(dir, "screen.png"))) using (var shot = raw.Clone(new Rectangle(0, 0, raw.Width, raw.Height), System.Drawing.Imaging.PixelFormat.Format24bppRgb)) if (half == "2") Part("整个程序", () => Whole(shot)); else if (half == "3") Part("后台回答", () => Behind(shot)); else if (half == "6") Part("拉窗口", () => Size(shot)); else if (half == "4") { Part("界面", () => Ui(shot)); Part("贴图", () => Paste(shot)); } else if (half == "5") { Part("换模型", () => Swap(shot)); Part("三家的格式和模型列表", Kinds); } else { Part("OpenAI 格式", Api); Part("Anthropic 格式", Anth); Part("余额", Purse); Part("图片", () => Pics(shot)); Part("历史", () => Store(shot)); Part("剧情", Tale); Part("小人", Figure); }
         if (half != "") { log.WriteLine("=" + bad + "/" + all); log.Close(); return bad; } foreach (var o in others) { o.Value.WaitForExit(); string f2 = Path.Combine(dir, "result" + o.Key + ".txt"); var rest = File.ReadAllLines(f2); File.Delete(f2); foreach (var x in rest) if (x.StartsWith("=")) { bad += int.Parse(x.Substring(1).Split('/')[0]); all += int.Parse(x.Split('/')[1]); } else log.WriteLine(x); if (!rest.Any(x => x.StartsWith("="))) Is("第 " + o.Key + " 路没跑完", false); }
         log.WriteLine(bad == 0 ? "全部通过：" + all : "没通过：" + bad + " / " + all); log.Close(); return bad;
     }

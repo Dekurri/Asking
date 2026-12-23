@@ -73,7 +73,9 @@ class AnswerView : Grid {
         var old = Look.Button("Plain", "历史", () => { if (Old != null) Old(); });
         old.FontSize = 13;
         old.ToolTip = "以前问过的";
-        return Look.Head(Look.Text("Asking", 13, Look.Mute), Look.Row(old, fresh, cross));
+        var name = Look.Text("Asking", 13, Look.Mute);
+        name.ToolTip = "按住能挪走；双击拉到和屏幕一样高，再双击变回来";
+        return Look.Head(name, Look.Row(old, fresh, cross));
     }
     /// 进度和花费，右边是复制
     UIElement MakeFoot() {

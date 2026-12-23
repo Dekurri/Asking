@@ -90,7 +90,7 @@ static class Look {
     public static Border Head(UIElement left, UIElement right) {
         var d = Ends(left, right);
         d.Margin = new Thickness(20, 7, 8, 7);
-        return new Border {
+        return new TopBar {
             Child = d, BorderBrush = Line, BorderThickness = new Thickness(0, 0, 0, 1), Background = Brushes.Transparent,
             Cursor = Cursors.SizeAll
         };
@@ -183,8 +183,19 @@ static class Look {
     public static bool Shift { get { return (Keyboard.Modifiers & ModifierKeys.Shift) != 0; } }
 }
 
+/// 小窗顶上那一条
+class TopBar : Border {
+    /// 这个东西在不在顶上那一条里
+    public static bool Has(object o) {
+        for (var d = o as DependencyObject; d != null; d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            if (d is TopBar) return true;
+        return false;
+    }
+}
+
 /// 圆角、带影子的窗口。影子画在单独一层，不然字会发虚
 class Sheet : Window {
+    public Func<object, bool> Twice; // 双击了哪里；返回 true 就是有用，不再当成拖动
     public const double Edge = 22; public static bool Leaving; // 平时关窗口只是收起来
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e) {
         base.OnClosing(e);
@@ -215,6 +226,7 @@ class Sheet : Window {
     }
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) {
         base.OnMouseLeftButtonDown(e);
+        if (e.ClickCount == 2 && Twice != null && Twice(e.OriginalSource)) return;
         if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch (InvalidOperationException) { }
     }
 }

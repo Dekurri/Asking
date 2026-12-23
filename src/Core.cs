@@ -25,7 +25,7 @@ class Settings {
     public bool Pet = true, PetMoved = false, Walk = false; public double PetX, PetY, PetSize = 1; // 桌面小人：显不显示、拖到了哪、自己走不走动、放大到几倍
     public int Size = 1;
     public string Coin = "CNY"; // 金额用什么货币显示：CNY 或 USD
-    public double Wide = 500, High = 640;
+    public double Wide = 500, High = 640; public bool Tall; // 答案窗口多大；Tall：拉到和屏幕一样高
 
     public static string Where = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json");
     public static Settings Load() {
