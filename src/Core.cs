@@ -19,7 +19,7 @@ class Settings {
     public string Format = "openai", Url = "", Model = "", Lock = ""; // Format：openai 或 anthropic
     public int Mod = 2, Vk = 0x78; // Ctrl+F9
     public bool Search = true, Whole = false, Think = true, ShowThought = true; // Whole：默认带上整个屏幕；ShowThought：答案上面显示思考过程
-    public bool Pet = true, PetMoved = false, Walk = false; public double PetX, PetY; // 桌面小人：显不显示、拖到了哪、自己走不走动
+    public bool Pet = true, PetMoved = false, Walk = false; public double PetX, PetY, PetSize = 1; // 桌面小人：显不显示、拖到了哪、自己走不走动、放大到几倍
     public int Size = 1;
     public string Coin = "CNY"; // 金额用什么货币显示：CNY 或 USD
     public double Wide = 500, High = 640;
@@ -172,8 +172,12 @@ class Client {
                         }
                         Finish(now, end); now.Note = (note + " " + now.Note).Trim(); return;
                     }
-                    string why; try { why = Why(js, await res.Content.ReadAsStringAsync().ConfigureAwait(false), key); } catch (Exception) { why = ""; }
-                    stop.ThrowIfCancellationRequested();
+                    string why = ""; bool full = false; try { var all = Parse(js, await res.Content.ReadAsStringAsync().ConfigureAwait(false)); why = Clean(Get(all, "error"), key); full = (code == 400 || code == 413 || code == 422) && Full(all); } catch (Exception) { }
+                    stop.ThrowIfCancellationRequested(); var before = talk.Where(t => t != now && t.Answer.Length > 0).ToList();
+                    if (full) { // 去掉搜索也没用。Anthropic 格式会把留给回答的长度也算进去，先少留一点试试
+                        if (anthropic && rests == 0 && (int)ask["max_tokens"] > 4096) { ask["max_tokens"] = 4096; continue; }
+                        throw new UserError(before.Count > 0 ? Long : "这次问的内容太长，模型装不下。删短一点再问。");
+                    }
                     if ((code == 400 || code == 422) && rests == 0) { // 有的接口不认这几样，一样样去掉再问
                         if (ask.Remove("tools")) {
                             note = "这次没能联网搜索。"; if (anthropic) { foreach (var t in talk) t.Blocks = null; ask["messages"] = History(talk, now, true, own); } continue; // 没有搜索工具，也就不能带搜索记录
@@ -181,24 +185,26 @@ class Client {
                         if (ask.Remove("stream_options") | ask.Remove("thinking")) continue;
                         if (anthropic && (int)ask["max_tokens"] > 4096) { ask["max_tokens"] = 4096; continue; }
                     }
-                    throw new UserError(Explain(code, talk.Any(t => t.Pictures.Count > 0)) + why);
+                    throw new UserError(Explain(code, talk.Any(t => t.Pictures.Count > 0), before.Any(t => t.Pictures.Count > 0)) + why);
                 }
             }
         }
     }
-    static string Explain(int code, bool pictures) {
+    const string Long = "这段聊得太长，模型装不下了。点“新问题”重新开始。";
+    /// 接口是不是在说整段对话装不下。各家说法不同，没有统一的错误码
+    static readonly Regex full = new Regex(@"(?i)context[ _](length|window|limit|size)|prompt (is too long|exceeds)|input (is too long|token count)|range of input length|model token limit|max message tokens|too many (input |prompt )?tokens|上下文|输入.{0,6}(过长|太长|超)");
+    static bool Full(object all) { object e = Get(all, "error"); return full.IsMatch(string.Join(" ", e as string ?? "", Str(e, "message"), Str(e, "code"), Str(e, "type"), Str(all, "message"), Str(all, "code"))); }
+    /// seen：前面带图的问题答上来过，那就多半不是看不了图
+    static string Explain(int code, bool pictures, bool seen) {
         if (code == 401 || code == 403) return "接口不认这个 Key（" + code + "），去设置里看一下。";
         if (code == 402) return "接口说余额不够了（402）。";
         if (code == 404) return "接口说找不到，检查接口格式、地址和模型名（404）";
         if (code == 413) return "图太大，接口不收（413）。框小一点，关掉“整个屏幕”试试。";
         if (code == 429) return "问得太快或额度不够（429），等一会儿再试。";
-        if (pictures && (code == 400 || code == 415 || code == 422)) return "接口没收下，这个模型可能看不了图（" + code + "）";
+        if (pictures && (code == 400 || code == 415 || code == 422)) return (seen ? "接口没收下，可能是聊得太长，或者中途换的模型看不了图（" : "接口没收下，这个模型可能看不了图（") + code + "）";
         return code >= 500 ? "接口那边出错了（" + code + "），等一会儿再试。" : "接口出错了（" + code + "）";
     }
     /// 接口自己说的原因，截短，并去掉可能带出来的 Key
-    static string Why(JavaScriptSerializer js, string text, string key) {
-        return Clean(Get(Parse(js, text), "error"), key);
-    }
     static string Clean(object e, string key) {
         string s = Regex.Replace(e as string ?? Str(e, "message"), "\\s+", " ").Trim(); if (key.Length > 0) s = s.Replace(key, "***");
         return s.Length == 0 ? "" : "：" + (s.Length > 90 ? s.Substring(0, 90) + "…" : s);
@@ -228,9 +234,10 @@ class Client {
     static void Finish(Turn t, string end) {
         if (t.Raw.Count > 0) t.Sources = Cited(t.Raw);
         if (end == "content_filter" || end == "refusal") throw new UserError("服务商没让它回答这个问题。换个问法试试。");
+        bool full = end == "model_context_window_exceeded"; if (full && t.Answer.Trim().Length == 0) throw new UserError(Long);
         if (t.Answer.Trim().Length == 0) throw new UserError(end.Length == 0 ? "回答到一半断线了，再试一次。" : "它什么都没说，再试一次。");
         if (end == "end_turn" || end == "stop_sequence" || end == "stop") { if (t.Raw.Count > 0) t.Blocks = Kept(t.Raw); }
-        else if (end == "length" || end == "max_tokens" || end == "pause_turn" || end == "model_context_window_exceeded") t.Note = "太长了，没写完。可以接着问“继续”。"; else if (end.Length == 0) t.Note = "中途断线了，后面可能没写完。";
+        else if (full) t.Note = "没写完。" + Long; else if (end == "length" || end == "max_tokens" || end == "pause_turn") t.Note = "太长了，没写完。可以接着问“继续”。"; else if (end.Length == 0) t.Note = "中途断线了，后面可能没写完。";
     }
     async Task<string> Wait(Task<string> read, CancellationToken stop) {
         using (var c = CancellationTokenSource.CreateLinkedTokenSource(stop)) {

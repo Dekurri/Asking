@@ -20,6 +20,7 @@ static class Native {
     /// 点它也不抢走别的窗口的焦点，也不出现在 Alt+Tab 里
     public static void Quiet(IntPtr h) { SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x08000000 | 0x80); }
     public static void OnTop(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x13); }
+    public static void Place(IntPtr h, double x, double y, double side) { int n = (int)Math.Round(side); SetWindowPos(h, IntPtr.Zero, (int)Math.Round(x), (int)Math.Round(y), n, n, 0x14); }
     [DllImport("dwmapi.dll")] public static extern int DwmFlush();
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Time; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput i);

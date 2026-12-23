@@ -17,7 +17,7 @@ using PointF = System.Drawing.PointF;
 
 [assembly: System.Reflection.AssemblyTitle("Asking")]
 [assembly: System.Reflection.AssemblyProduct("Asking")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
 
 /// 开机自动启动：当前 Windows 账号的“启动”记录，默认没有。程序挪了地方就算没开
 static class Boot {
@@ -31,7 +31,7 @@ static class Boot {
 
 class Hub {
     readonly Settings set; public readonly Client client; public readonly AnswerView answer; public readonly SetView desk; public double Scale { get { return scale; } } public Sheet answerWin, deskWin; public Window ask; public AskView view; public Func<System.Drawing.Rectangle, GdiBitmap> Grab = Shot.Take; public Func<int, int, bool> Hot; // Hot：登记快捷键，自测时换掉
-    public readonly PastView past = new PastView(); public readonly Pet pet; readonly Grid pages = new Grid(); readonly double scale; readonly Forms.ContextMenuStrip menu; Record now; IntPtr front;
+    public readonly PastView past = new PastView(); public readonly Pet pet; readonly Grid pages = new Grid(); readonly double scale; public readonly Forms.ContextMenuStrip menu; public Action Names; Record now; IntPtr front;
     readonly List<Turn> talk = new List<Turn>(); CancellationTokenSource job; readonly DispatcherTimer paint = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
     readonly Forms.NotifyIcon tray = new Forms.NotifyIcon(); readonly HwndSource hook; bool webNow, thinkNow; volatile string doing = ""; readonly System.Diagnostics.Stopwatch since = new System.Diagnostics.Stopwatch();
 
@@ -41,14 +41,15 @@ class Hub {
         answer.Ask += q => { var t = new Turn { Question = q }; talk.Add(t); answer.Begin(t, null); Run(); };
         answer.Stop += () => { if (job != null) job.Cancel(); }; answer.New += Start; answer.Close += () => answerWin.Hide(); answer.Retry += () => { answer.Wipe(); Run(); };
         pages.Children.Add(answer); pages.Children.Add(past); Page(false); answer.Old += ShowPast; past.Back += () => Page(false); past.Close += () => answerWin.Hide(); past.Open += Reopen; past.Gone += Forget;
-        pet = new Pet(scale) { ToolTip = null, Area = () => Ground(new Rect(pet.Left, pet.Top, pet.Width, pet.Height)) }; pet.Tapped += Tap; pet.Dropped += () => { Settle(new Point(pet.Left, pet.Top)); set.PetMoved = true; set.PetX = pet.Left; set.PetY = pet.Top; set.Save(); }; desk.Pet += ShowPet;
+        pet = new Pet(scale, set.PetSize) { ToolTip = null, Keep = r => Pet.Fit(r, Grounds()), Area = () => Ground(new Rect(pet.Left, pet.Top, pet.Width, pet.Height)) }; pet.Tapped += Tap; pet.Dropped += () => { Settle(new Point(pet.Left, pet.Top)); set.PetMoved = true; set.PetX = pet.Left; set.PetY = pet.Top; set.Save(); }; pet.Sized += () => { set.PetSize = pet.Zoom; if (set.PetMoved) { set.PetX = pet.Nest; set.PetY = pet.Top; } set.Save(); }; desk.Pet += ShowPet;
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += Moved; Microsoft.Win32.SystemEvents.PowerModeChanged += Woke;
         desk.Close += () => deskWin.Hide(); desk.Quit += () => Leave();
         paint.Tick += delegate { answer.Refresh(); if (answer.Busy) answer.Working(true, doing + (since.Elapsed.TotalSeconds < 3 ? "" : "　" + (int)since.Elapsed.TotalSeconds + " 秒")); if (job != null) pet.Life.Do(Now(doing)); };
         hook = new HwndSource(new HwndSourceParameters("Asking") { Width = 0, Height = 0, WindowStyle = 0 }); hook.AddHook((IntPtr h, int m, IntPtr w, IntPtr l, ref bool done) => { if (m == 0x312) { done = true; Start(); } return IntPtr.Zero; });
         using (var i = typeof(Hub).Assembly.GetManifestResourceStream("app.ico")) tray.Icon = new System.Drawing.Icon(i, Forms.SystemInformation.SmallIconSize); tray.Text = "Asking"; tray.MouseClick += (o, e) => { if (e.Button == Forms.MouseButtons.Left) OpenDesk(); };
-        menu = new Forms.ContextMenuStrip(); var one = menu.Items.Add("提问", null, delegate { Later(Start); }); var last = menu.Items.Add("上次的答案", null, delegate { ShowAnswer(); }); menu.Items.Add("历史", null, delegate { ShowPast(); }); menu.Items.Add("设置", null, delegate { OpenDesk(); }); var figure = new Forms.ToolStripMenuItem("显示小人", null, delegate { set.Pet = !set.Pet; set.Save(); ShowPet(); desk.Fill(); }); menu.Items.Add(figure); var nap = menu.Items.Add("让小人睡觉", null, delegate { pet.Life.Nap(); }); menu.Items.Add(new Forms.ToolStripSeparator()); menu.Items.Add("退出", null, delegate { Leave(); });
-        menu.Opening += delegate { one.Text = "提问（" + SetView.KeyName(set.Mod, set.Vk) + "）"; last.Enabled = talk.Count > 0; figure.Checked = nap.Enabled = set.Pet; nap.Text = pet.Life.Asleep ? "叫醒小人" : "让小人睡觉"; pet.CanTop = false; }; menu.Closed += delegate { pet.CanTop = true; }; pet.Menu += () => { front = Native.GetForegroundWindow(); Native.SetForegroundWindow(hook.Handle); menu.Show(Forms.Cursor.Position); }; // 先拿到焦点，点别处菜单才会自己收起
+        menu = new Forms.ContextMenuStrip(); var one = menu.Items.Add("提问", null, delegate { Later(Start); }); var last = menu.Items.Add("上次的答案", null, delegate { ShowAnswer(); }); menu.Items.Add("历史", null, delegate { ShowPast(); }); menu.Items.Add("设置", null, delegate { OpenDesk(); }); var figure = new Forms.ToolStripMenuItem("显示小人", null, delegate { set.Pet = !set.Pet; set.Save(); ShowPet(); desk.Fill(); }); menu.Items.Add(figure); var nap = menu.Items.Add("让小人睡觉", null, delegate { pet.Life.Nap(); }); var size = menu.Items.Add("", null, delegate { pet.Resize(1); }); menu.Items.Add(new Forms.ToolStripSeparator()); menu.Items.Add("退出", null, delegate { Leave(); });
+        Names = () => { one.Text = "提问（" + SetView.KeyName(set.Mod, set.Vk) + "）"; last.Enabled = talk.Count > 0; figure.Checked = nap.Enabled = set.Pet; nap.Text = pet.Life.Asleep ? "叫醒小人" : "让小人睡觉"; size.Enabled = pet.IsVisible && pet.Zoom != 1; size.Text = pet.Zoom == 1 ? "调小人大小：按住 Ctrl 滚滚轮" : "恢复原来大小（现在 " + Math.Round(pet.Zoom * 100) + "%）"; };
+        menu.Opening += delegate { Names(); pet.CanTop = false; }; menu.Closed += delegate { pet.CanTop = true; }; pet.Menu += () => { front = Native.GetForegroundWindow(); Native.SetForegroundWindow(hook.Handle); menu.Show(Forms.Cursor.Position); }; // 先拿到焦点，点别处菜单才会自己收起
         tray.ContextMenuStrip = menu;
     }
     /// 接口填好了就安静待着，看得到小人就够了；boot：开机自己启动的
