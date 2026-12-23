@@ -8,6 +8,9 @@ release/
 *.pdb
 *.zip
 
+# 小人的图，版权归作者，只留在本机
+skin/
+
 # 个人设置和密钥
 settings.json
 history/
