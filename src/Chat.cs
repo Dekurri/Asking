@@ -7,19 +7,46 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 
-/// 第一次问、接着问、再试一次，走的都是同一条路
+/// 一次对话：说过的话、存成历史里的哪一条、是不是正在回答
+class Talk {
+    public const string Halted = "停下了。";
+    public readonly List<Turn> Turns;
+    public readonly Record Kept;
+    public bool Search;                 // 这次对话要不要联网
+    public CancellationTokenSource Job; // 正在回答；null 就是没有
+    public volatile string Doing = "";  // 正在做什么，写给用户看
+    readonly Stopwatch since = new Stopwatch();
+    public Talk(Record r, bool search) { Kept = r; Turns = r.Talk(); Search = search; }
+    public bool Busy { get { return Job != null; } }
+    public Turn Last { get { return Turns[Turns.Count - 1]; } }
+    /// 进度，久了带上秒数
+    public string Say { get { int secs = (int)since.Elapsed.TotalSeconds; return Doing + (secs < 3 ? "" : "　" + secs + " 秒"); } }
+    public CancellationTokenSource Begin(string doing) {
+        if (Busy) Job.Cancel();
+        Doing = doing;
+        since.Restart();
+        return Job = new CancellationTokenSource();
+    }
+    /// 不等它了
+    public void Drop() { if (Busy) Job.Cancel(); Job = null; }
+    /// 存进历史。没有回答的不存。存不了就返回 false
+    public bool Save() {
+        var said = Turns.Where(t => t.Answer.Length > 0).Select(Said.Of).ToList();
+        if (said.Count == 0) return true;
+        Kept.Keep(said);
+        Kept.When = DateTime.UtcNow.Ticks;
+        return Past.Save(Kept);
+    }
+}
+
+/// 窗口里的这次对话。第一次问、接着问、再试一次，走的都是同一条路
 class Chat {
     readonly Settings set;
     readonly Client client;
     readonly AnswerView answer;
     readonly Story figure;
-    readonly List<Turn> talk = new List<Turn>();
-    readonly Stopwatch since = new Stopwatch();
     readonly DispatcherTimer paint = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
-    Record now;                  // 正在聊的这次，存成历史里的哪一条
-    CancellationTokenSource job; // 正在回答；null 就是没有
-    bool search;
-    volatile string doing = "";  // 正在做什么，写给用户看
+    Talk now; // 正在聊的这次；null 就是还没有
 
     public Chat(Settings s, Client c, AnswerView a, Story figure) {
         set = s;
@@ -27,18 +54,20 @@ class Chat {
         answer = a;
         this.figure = figure;
         answer.Ask += d => Put(d, true);
-        answer.Stop += () => { if (job != null) job.Cancel(); };
+        answer.Stop += () => { if (Busy) now.Job.Cancel(); };
         answer.Retry += Again;
-        paint.Tick += delegate {
-            int secs = (int)since.Elapsed.TotalSeconds;
-            answer.Refresh();
-            if (answer.Busy) answer.Working(true, doing + (secs < 3 ? "" : "　" + secs + " 秒"));
-            if (job != null) figure.Do(Now(doing));
-        };
+        paint.Tick += delegate { Paint(); };
     }
-    public bool Any { get { return talk.Count > 0; } }
+    public bool Any { get { return now != null; } }
+    public bool Busy { get { return now != null && now.Busy; } }
     /// 这次对话要不要联网
-    public bool Search { get { return search; } }
+    public bool Search { get { return now == null ? set.Search : now.Search; } }
+    void Paint() {
+        answer.Refresh();
+        if (!Busy) return;
+        answer.Working(true, now.Say);
+        figure.Do(Now(now.Doing));
+    }
     /// 界面上写的进度，对应小人在演什么
     public static Doing Now(string doing) {
         return doing.StartsWith("正在写") ? Doing.Write
@@ -49,14 +78,12 @@ class Chat {
     public void Put(Draft d, bool more) {
         if (!more || now == null) {
             Cut();
-            talk.Clear();
-            now = new Record();
+            now = new Talk(new Record(), set.Search);
             answer.Reset();
-            search = set.Search;
         }
-        search = d.Search ?? search;
+        now.Search = d.Search ?? now.Search;
         var t = new Turn { Question = d.Text };
-        talk.Add(t);
+        now.Turns.Add(t);
         answer.Begin(t, d.Pics.SelectMany(Look.Crops));
         if (d.Pics.Count > 0) Show(t, d.Pics);
         Run();
@@ -78,77 +105,63 @@ class Chat {
         };
     }
     /// 刚才那句再问一遍
-    public void Again() { answer.Wipe(); Run(); }
+    public void Again() { if (now == null) return; answer.Wipe(); Run(); }
     async void Run() {
-        if (job != null) job.Cancel();
-        var mine = job = new CancellationTokenSource();
-        var turns = talk.ToList();
-        var t = turns[turns.Count - 1];
+        var talk = now;
+        var turns = talk.Turns.ToList();
+        var t = talk.Last;
         string error = null;
         bool theirs = false;
         t.Shop = set.Now; // 现在就定下来，准备图的时候用户可能又换了
         t.By = t.Shop.Model;
         t.Level = t.Shop.Level(t.By);
-        doing = t.Load != null || t.Pictures.Count > 0 ? "正在看…" : "正在想…";
-        answer.Working(true, doing);
+        var mine = talk.Begin(t.Load != null || t.Pictures.Count > 0 ? "正在看…" : "正在想…");
+        answer.Working(true, talk.Doing);
         figure.Do(Doing.Think);
-        since.Restart();
         paint.Start();
         try {
             await Task.Run(() => {
                 if (t.Load != null) { t.Load(); t.Load = null; }
                 mine.Token.ThrowIfCancellationRequested();
-                return client.Ask(turns, search, s => { if (job == mine) doing = s; }, mine.Token);
+                return client.Ask(turns, talk.Search, s => { if (talk.Job == mine) talk.Doing = s; }, mine.Token);
             });
         }
-        catch (OperationCanceledException) { t.Note = "停下了。"; }
+        catch (OperationCanceledException) { t.Note = Talk.Halted; }
         catch (UserError e) { error = e.Message; theirs = e.Theirs; }
         catch (Exception e) { error = "出错了：" + e.Message; }
         if (t.Refused != null) { t.Shop.Refuse(t.By, t.Refused); set.Save(); answer.Pick.Refresh(); } // 接口说没有这一档，以后不列了
-        if (job != mine) return;
+        if (talk.Job != mine) return;
+        talk.Job = null;
         paint.Stop();
-        job = null;
         answer.Finish(error, theirs);
-        figure.End(error != null ? false : t.Note == "停下了。" ? (bool?)null : true);
-        Keep();
+        figure.End(error != null ? false : t.Note == Talk.Halted ? (bool?)null : true);
+        Keep(talk);
         if (error == null) Purse(t);
     }
     /// 还在回答时要换别的：停下，已经写出来的留进历史
     public void Cut() {
         figure.End(null);
-        if (job == null) return;
-        job.Cancel();
-        job = null;
+        if (!Busy) return;
         paint.Stop();
-        talk[talk.Count - 1].Note = "停下了。";
-        Keep();
+        now.Drop();
+        now.Last.Note = Talk.Halted;
+        Keep(now);
     }
-    /// 存进历史。没有回答的不存
-    void Keep() {
-        if (now == null) return;
-        var said = talk.Where(t => t.Answer.Length > 0).Select(Said.Of).ToList();
-        if (said.Count == 0) return;
-        now.Keep(said);
-        now.When = DateTime.UtcNow.Ticks;
-        if (!Past.Save(now)) answer.Tell("历史没存上，看看程序所在的文件夹能不能写");
-    }
+    void Keep(Talk t) { if (!t.Save()) answer.Tell("历史没存上，看看程序所在的文件夹能不能写"); }
     /// 打开以前的对话。正好是现在这次，就什么都不用做
     public void Reopen(Record r) {
-        if (now != null && now.Id == r.Id) return;
+        if (now != null && now.Kept.Id == r.Id) return;
         Cut();
-        now = r;
-        talk.Clear();
-        talk.AddRange(r.Talk());
-        search = set.Search;
-        answer.Load(talk);
+        now = new Talk(r, set.Search);
+        answer.Load(now.Turns);
     }
     /// 历史删掉了（null 是全部）。正好是现在这次，就把它也清掉，不然接着问又会存回来。返回是不是
     public bool Forget(Record r) {
-        if (now == null || r != null && r.Id != now.Id) return false;
-        if (job != null) { job.Cancel(); job = null; paint.Stop(); }
-        figure.End(null);
+        if (now == null || r != null && r.Id != now.Kept.Id) return false;
+        now.Drop();
         now = null;
-        talk.Clear();
+        paint.Stop();
+        figure.End(null);
         answer.Reset();
         return true;
     }
