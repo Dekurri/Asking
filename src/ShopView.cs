@@ -190,7 +190,7 @@ class ShopView : StackPanel {
     }
     UIElement Formats() {
         var line = Look.Row();
-        foreach (var x in new[] { "OpenAI 兼容|openai", "Anthropic 兼容|anthropic", "Gemini|gemini" }) {
+        foreach (var x in new[] { "OpenAI 兼容|openai", "Anthropic 兼容|anthropic", "Gemini 兼容|gemini" }) {
             var a = x.Split('|');
             var b = SetView.Pick("format", a[0], () => { if (format == a[1]) return; format = a[1]; Fetch(); });
             b.IsChecked = format == a[1];
