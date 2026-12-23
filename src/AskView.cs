@@ -1,0 +1,285 @@
+// 提问的画面：定住的屏幕，在上面框选、圈重点、打字。
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using GdiBitmap = System.Drawing.Bitmap;
+using PointF = System.Drawing.PointF;
+
+/// 定住的画面 + 框选、圈重点 + 输入框
+class AskView : Grid {
+    public readonly GdiBitmap Shot;
+    public readonly List<IList<PointF>> Strokes = new List<IList<PointF>>();
+    public readonly CheckBox All, Deep, Web;
+    public readonly StackPanel Thumbs = new StackPanel { Orientation = Orientation.Horizontal };
+    public readonly Border Panel;
+    public event Action<Draft> Send;
+    public event Action Cancel;
+
+    readonly double scale;
+    readonly Field field = new Field(17, 38, 130);
+    readonly Ink ink;
+    readonly Path dim = new Path { Fill = Look.B(0x75131B26) };
+    readonly Rectangle edge = new Rectangle {
+        Stroke = Look.Mark, StrokeThickness = 1.5, IsHitTestVisible = false,
+        HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
+    };
+    readonly TextBlock tip, keys;
+    readonly StackPanel chips = new StackPanel { Orientation = Orientation.Horizontal };
+    readonly TranslateTransform shift = new TranslateTransform();
+    readonly DispatcherTimer turn = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+    readonly bool blank;
+    PointF? corner;                  // 正在拖的框，从哪个角开始
+    System.Drawing.Rectangle trial;  // 正在拖的框
+    bool inkLast, moved;             // inkLast：最后做的是圈画，不是打字；moved：用户自己挪过输入框
+    Point? grab;
+    string mood;
+    int at;
+
+    public TextBox Input { get { return field.Input; } }
+    public string Ghost { get { return field.Ghost.Text; } }
+    /// 框住的地方，屏幕像素；null 就是没框。带上整个屏幕时不用框，直接画
+    public System.Drawing.Rectangle? Box { get; private set; }
+    bool Whole { get { return All.IsChecked == true; } }
+    /// 屏幕上要发的图。没框、也没带整个屏幕，就是没有
+    Pic Seen { get { return Whole ? new Pic(Shot, null, Strokes) : Box != null ? new Pic(Shot, Box, Strokes) : null; } }
+    /// 要单独放大的那一块：框住的地方；带整个屏幕时，是圈的地方
+    public System.Drawing.Rectangle? Part { get { var s = Seen; return s == null ? null : s.Part; } }
+    /// 有没有图要发。没有就是单纯提问
+    public bool Sees { get { return Box != null || Whole; } }
+
+    /// scale：一个界面单位等于几个屏幕像素
+    public AskView(GdiBitmap shot, double scale, Settings set, Client with = null) {
+        Shot = shot;
+        this.scale = scale;
+        with = with ?? new Client(set);
+        blank = global::Shot.Blank(shot);
+        ink = new Ink(Strokes, 1 / scale, PointF.Empty, 3.5);
+        Width = shot.Width / scale;
+        Height = shot.Height / scale;
+        ClipToBounds = true;
+        UseLayoutRounding = true;
+        Background = Brushes.Black;
+        Cursor = Cursors.Cross;
+        TextElement.SetFontFamily(this, Look.Font);
+        TextElement.SetForeground(this, Look.Ink);
+        TextOptions.SetTextFormattingMode(this, Look.Mode);
+
+        var pic = new Image { Source = Look.Source(shot), Width = Width, Height = Height, Stretch = Stretch.Fill };
+        RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.NearestNeighbor);
+        tip = Hint(VerticalAlignment.Top, new Thickness(0, 16, 0, 0));
+        keys = Hint(VerticalAlignment.Bottom, new Thickness(0, 0, 0, 16));
+        foreach (var e in new UIElement[] { pic, dim, edge, ink, tip, keys }) Children.Add(e);
+
+        All = Look.Switch("整个屏幕", set.Whole);
+        Deep = Look.Switch("深度思考", with.CanThink && set.Think);
+        Web = Look.Switch("联网搜索", with.CanSearch && set.Search);
+        Switches(with);
+        Panel = new Border {
+            Child = Sheet.Frame(Body()), Width = Math.Min(784, Width - 20),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, Gap), RenderTransform = shift, Cursor = Cursors.Arrow
+        };
+        Children.Add(Panel);
+        Mouses();
+        PreviewKeyDown += Keys;
+        Input.TextChanged += delegate { inkLast = false; };
+        turn.Tick += delegate { if (Input.Text.Length == 0) Tip(true); };
+        IsVisibleChanged += delegate { turn.IsEnabled = IsVisible; };
+        Refresh();
+    }
+    double Gap { get { return Math.Min(70, Height / 12); } } // 输入框离屏幕下边多远
+    static TextBlock Hint(VerticalAlignment side, Thickness margin) {
+        var t = Look.Text("", 13, Brushes.White);
+        t.HorizontalAlignment = HorizontalAlignment.Center;
+        t.VerticalAlignment = side;
+        t.Margin = margin;
+        t.IsHitTestVisible = false;
+        t.Effect = new DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.7 };
+        return t;
+    }
+    /// 三个开关。接口做不到的变灰，说明原因
+    void Switches(Client with) {
+        All.ToolTip = "把整个屏幕也发过去";
+        All.Margin = Deep.Margin = new Thickness(0, 0, 18, 0);
+        Web.Margin = new Thickness(0, 0, 14, 0);
+        All.Click += delegate {
+            Box = null;
+            if (!Whole) ink.Wipe(); // 关掉时圈的线没处放，一起清掉
+            inkLast = Strokes.Count > 0;
+            Refresh();
+            Input.Focus();
+        };
+        Deep.IsEnabled = with.CanThink;
+        Deep.ToolTip = with.CanThink ? "先想清楚再回答，更准；关掉更快" : "这家接口的思考由服务商决定";
+        ToolTipService.SetShowOnDisabled(Deep, true);
+        Deep.Click += delegate { Tip(false); };
+        Web.IsEnabled = with.CanSearch;
+        if (!with.CanSearch) Web.ToolTip = "现在用的接口没有自带联网搜索";
+        ToolTipService.SetShowOnDisabled(Web, true);
+        Web.Click += delegate { Tip(false); };
+    }
+    /// 输入框那一块：上面是小图和打字的地方，下面是常用问题和开关
+    UIElement Body() {
+        var cross = Look.Button("Plain", "×", Quit);
+        cross.FontSize = 20;
+        cross.ToolTip = "退出，什么都不发";
+        cross.VerticalAlignment = VerticalAlignment.Top;
+        cross.Margin = new Thickness(8, 0, -4, 0);
+        DockPanel.SetDock(cross, Dock.Right);
+        Thumbs.VerticalAlignment = VerticalAlignment.Center;
+        var top = new DockPanel();
+        foreach (var e in new UIElement[] { Thumbs, cross, field }) top.Children.Add(e);
+
+        foreach (string c in new[] { "解释一下", "总结", "怎么解决" }) {
+            string word = c;
+            var b = Look.Button("Chip", c, () => Go(word));
+            b.FontSize = 13;
+            b.Margin = new Thickness(0, 0, 8, 0);
+            chips.Children.Add(b);
+        }
+        var bottom = Look.Ends(chips, Look.Row(All, Deep, Web, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null))));
+        bottom.Margin = new Thickness(0, 12, 0, 0);
+        var body = new StackPanel { Margin = new Thickness(18, 14, 16, 14) };
+        body.Children.Add(top);
+        body.Children.Add(bottom);
+        return body;
+    }
+    void Mouses() {
+        // 输入框挡住要看的地方时，按着它的空白处可以挪开
+        Panel.MouseLeftButtonDown += (o, e) => { moved = true; grab = e.GetPosition(this); Panel.CaptureMouse(); e.Handled = true; };
+        Panel.MouseMove += (o, e) => {
+            if (grab == null) return;
+            var p = e.GetPosition(this);
+            shift.X += p.X - grab.Value.X;
+            shift.Y += p.Y - grab.Value.Y;
+            grab = p;
+        };
+        Panel.MouseLeftButtonUp += (o, e) => { grab = null; Panel.ReleaseMouseCapture(); e.Handled = true; };
+        MouseLeftButtonDown += (o, e) => { CaptureMouse(); Down(e.GetPosition(this)); };
+        MouseMove += (o, e) => {
+            var p = e.GetPosition(this);
+            if (ink.Drawing || corner != null) Drag(p); else Cursor = Whole || Inside(Pixel(p)) ? Cursors.Pen : Cursors.Cross;
+        };
+        MouseLeftButtonUp += (o, e) => { ReleaseMouseCapture(); Up(); };
+        LostMouseCapture += delegate { Up(); };
+    }
+
+    // ---- 框选和圈画 ----
+    PointF Pixel(Point p) {
+        return new PointF((float)Math.Max(0, Math.Min(Shot.Width - 1, p.X * scale)), (float)Math.Max(0, Math.Min(Shot.Height - 1, p.Y * scale)));
+    }
+    bool Inside(PointF q) { return Box != null && Box.Value.Contains((int)q.X, (int)q.Y); }
+    Rect Area(System.Drawing.Rectangle r) { return new Rect(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale); }
+    /// 在框里按下是圈重点，在框外按下是框一块新的。带上整个屏幕时，哪里都能直接圈
+    public void Down(Point p) {
+        var q = Pixel(p);
+        Panel.Opacity = 0.35;
+        if (Whole || Inside(q)) ink.Begin(q); else { corner = q; trial = System.Drawing.Rectangle.Empty; }
+    }
+    public void Drag(Point p) {
+        var q = Pixel(p);
+        if (corner == null) { ink.Move(q, Seen.Area); return; }
+        trial = Marks.Box(corner.Value, q, Shot.Size);
+        Paint(trial);
+        ink.Visibility = Visibility.Hidden;
+    }
+    public void Up() {
+        if (corner != null) {
+            corner = null;
+            if (!Marks.Small(trial)) { Box = trial; ink.Wipe(); inkLast = true; Clear(); }
+        } else if (ink.Drawing) { if (ink.End()) inkLast = true; } else return;
+        Panel.Opacity = 1;
+        ink.Visibility = Visibility.Visible;
+        Refresh();
+        Input.Focus();
+    }
+    /// 输入框正好压在框上时，挪到上面去。用户自己挪过就不动了
+    void Clear() {
+        if (moved) return;
+        double tall = Panel.ActualHeight;
+        var b = Area(Box.Value);
+        bool hit = b.Bottom > Height - Gap - tall && b.Right > (Width - Panel.Width) / 2 && b.Left < (Width + Panel.Width) / 2;
+        bool top = hit && b.Top > tall + 50;
+        Panel.VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+        Panel.Margin = top ? new Thickness(0, 40, 0, 0) : new Thickness(0, 0, 0, Gap);
+    }
+    /// 先撤圈的线，再撤框
+    public bool Undo() {
+        if (!ink.Undo()) { if (Box == null) return false; Box = null; }
+        inkLast = Box != null || Strokes.Count > 0;
+        Refresh();
+        return true;
+    }
+
+    // ---- 显示 ----
+    /// 换小提示。情况变了就从最要紧的那句说起，不然轮到下一句
+    public void Tip(bool next) {
+        string m = Strokes.Count > 0 ? "圈" : Whole ? "全" : Box != null ? "框" : "空";
+        if (m != mood) { at = mood == null ? Tips.Start++ : 0; mood = m; } else if (next) at++;
+        var l = Tips.For(Box != null, Whole, Strokes.Count > 0, Deep.IsEnabled ? Deep.IsChecked : null, Web.IsEnabled ? Web.IsChecked : null);
+        field.Ghost.Text = l[at % l.Count];
+        if (next) field.Ghost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(350)));
+    }
+    /// 亮着的就是要发的
+    void Paint(System.Drawing.Rectangle? r) {
+        Geometry g = new RectangleGeometry(new Rect(0, 0, Width, Height));
+        bool on = r != null && !r.Value.IsEmpty;
+        edge.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (on) {
+            var a = Area(r.Value);
+            g = Geometry.Combine(g, new RectangleGeometry(a), GeometryCombineMode.Exclude, null);
+            edge.Margin = new Thickness(a.X, a.Y, 0, 0);
+            edge.Width = a.Width;
+            edge.Height = a.Height;
+        }
+        g.Freeze();
+        dim.Data = g;
+        dim.Opacity = Whole ? 0.3 : 1;
+    }
+    void Refresh() {
+        Paint(Box);
+        Thumbs.Children.Clear();
+        foreach (var c in Crops()) Thumbs.Children.Add(Look.Thumb(c, 36));
+        Thumbs.Visibility = Part != null ? Visibility.Visible : Visibility.Collapsed;
+        chips.Visibility = Sees ? Visibility.Visible : Visibility.Hidden;
+        Tip(false);
+        tip.Text = blank ? "画面是一片纯色，可能没截到。游戏请改成“无边框窗口”再试"
+            : Whole ? "按住鼠标直接圈出重点；不圈也行"
+            : Box == null ? "按住鼠标拖一个框，选出想问的地方；不框就是单纯提问"
+            : "在框里按住鼠标，圈出重点；在框外重新拖，就换个地方";
+        string undo = Strokes.Count > 0 ? "　　Ctrl+Z 撤销一笔" : Box != null ? "　　Ctrl+Z 取消框选" : "";
+        keys.Text = "Enter 发送" + undo + "　　Esc 退出，什么都不发";
+    }
+    /// 要单独放大的那一块，带着圈画的线
+    List<ImageSource> Crops() { var s = Seen; return s == null ? new List<ImageSource>() : Look.Crops(s); }
+
+    // ---- 发送 ----
+    /// 按键。输入法正在选字时，Enter 和 Esc 归输入法，不会走到这里
+    void Keys(object o, KeyEventArgs e) {
+        bool undo = e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control;
+        if (e.Key == Key.Enter && !(Keyboard.FocusedElement is Button)) { e.Handled = true; if (field.Enter()) Go(null); }
+        else if (e.Key == Key.Escape) { e.Handled = true; Quit(); }
+        else if (undo && (inkLast || Input.Text.Length == 0)) e.Handled = Undo();
+    }
+    public void Quit() { if (Cancel != null) Cancel(); }
+    /// word：点了哪个常用问题。已经打了字的话，一起带上。有图又没打字，就是让它解释
+    public void Go(string word) {
+        string s = field.Text;
+        if (word != null) s = s.Length == 0 ? word : word + "：" + s;
+        if (s.Length == 0 && Sees) s = "解释一下";
+        if (s.Length == 0) { Input.Focus(); return; }
+        var d = new Draft { Text = s, Think = Deep.IsChecked, Search = Web.IsChecked };
+        if (Sees) d.Pics.Add(Seen);
+        if (Send != null) Send(d);
+    }
+}

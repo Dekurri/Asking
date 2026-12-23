@@ -48,14 +48,21 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/Core.cs` | 设置、对话、在线接口 |
-| `src/Screen.cs` | 截图、框选和圈画、要发的图 |
-| `src/Ui.cs` | 框选层、答案窗口、设置页 |
+| `src/App.cs` | 程序入口、开机启动 |
+| `src/Hub.cs` | 管窗口：提问画面、答案、设置，什么时候打开、放在哪；快捷键 |
+| `src/Chat.cs` | 一次对话：提问、追问、停下、重来、存历史 |
+| `src/Tray.cs` | 右下角图标、桌面小人待在哪、右键菜单 |
+| `src/Core.cs` | 设置、一问一答的内容、在线接口 |
 | `src/Money.cs` | 查余额、显示金额 |
-| `src/Past.cs` | 历史记录 |
+| `src/Past.cs` | 历史记录的存取 |
+| `src/Screen.cs` | 截图、要发的图 |
+| `src/AskView.cs` | 提问画面：框选、圈重点、打字 |
+| `src/AnswerView.cs` | 答案窗口 |
+| `src/PastView.cs`、`src/SetView.cs` | 历史页、设置页 |
+| `src/Field.cs`、`src/Ink.cs` | 输入框和圈重点的笔，几个窗口共用 |
+| `src/Look.cs`、`src/Prose.cs` | 外观；把答案排成能看的样子 |
 | `src/Pet.cs` | 桌面小人的窗口：点、拖、摸头、调大小、画面过渡 |
 | `src/Story.cs` | 小人的剧情：什么时候演什么 |
-| `src/App.cs` | 快捷键、托盘、把它们连起来 |
 
 ## 路线
 

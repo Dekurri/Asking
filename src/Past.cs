@@ -9,9 +9,25 @@ using System.Web.Script.Serialization;
 
 /// 存下来的一问一答
 class Said {
-    public string Question = "", Answer = "", Note = ""; public List<Source> Sources = new List<Source>(); public List<string> Words = new List<string>(); public int ByPicture, Opened; public bool Seen = true; // Seen：当时附了图（以前的记录都附了）
-    public static Said From(Turn t) { return new Said { Question = t.Question, Answer = t.Answer, Note = t.Note, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture, Opened = t.Opened, Seen = t.Pictures.Count > 0 || t.Lost }; }
-    public Turn Back(bool lost) { var t = new Turn { Question = Question, Note = Note, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost }; t.Add(Answer); return t; }
+    // Seen：当时附了图（以前的记录都附了）
+    public string Question = "", Answer = "", Note = "";
+    public List<Source> Sources = new List<Source>();
+    public List<string> Words = new List<string>();
+    public int ByPicture, Opened;
+    public bool Seen = true;
+    public static Said From(Turn t) {
+        return new Said {
+            Question = t.Question, Answer = t.Answer, Note = t.Note, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture,
+            Opened = t.Opened, Seen = t.Pictures.Count > 0 || t.Lost
+        };
+    }
+    public Turn Back(bool lost) {
+        var t = new Turn {
+            Question = Question, Note = Note, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost
+        };
+        t.Add(Answer);
+        return t;
+    }
 }
 
 /// 一次对话
@@ -34,24 +50,37 @@ static class Past {
         try {
             if (r.Id.Length == 0) r.Id = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
             Directory.CreateDirectory(Where); string to = At(r.Id), part = to + ".part";
-            File.WriteAllBytes(part, ProtectedData.Protect(Encoding.UTF8.GetBytes(Js().Serialize(r)), null, DataProtectionScope.CurrentUser)); File.Delete(to); File.Move(part, to); // 写完整了才换上
-            foreach (var f in Files().OrderByDescending(f => f.LastWriteTimeUtc).ThenByDescending(f => f.Name).Skip(Most)) f.Delete(); return true;
+            // 写完整了才换上
+            File.WriteAllBytes(
+                part, ProtectedData.Protect(Encoding.UTF8.GetBytes(Js().Serialize(r)), null, DataProtectionScope.CurrentUser));
+            File.Delete(to);
+            File.Move(part, to);
+            foreach (var f in Files().OrderByDescending(f => f.LastWriteTimeUtc).ThenByDescending(f => f.Name).Skip(Most)) f.Delete();
+            return true;
         } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; } catch (CryptographicException) { return false; }
     }
     /// 最近的在前。读不了的跳过
     public static List<Record> Load() {
         var o = new List<Record>(); var js = Js();
         foreach (var f in Files()) try {
-            var r = js.Deserialize<Record>(Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(f.FullName), null, DataProtectionScope.CurrentUser)));
+            var r = js.Deserialize<Record>(
+                Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(f.FullName), null, DataProtectionScope.CurrentUser)));
             if (r != null && r.Turns.Count > 0) { r.Id = Path.GetFileNameWithoutExtension(f.Name); o.Add(r); }
         } catch (Exception) { }
         return o.OrderByDescending(r => r.When).ToList();
     }
     /// 删一条，或者（null）全部。删不掉就返回 false
     public static bool Delete(Record r) {
-        try { if (r != null) File.Delete(At(r.Id)); else foreach (var f in Files()) f.Delete(); return true; } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
+        try {
+            if (r != null) File.Delete(At(r.Id));
+            else foreach (var f in Files()) f.Delete();
+            return true;
+        } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
     }
     public static string Day(DateTime t, DateTime now) {
-        string at = " " + t.ToString("HH:mm"); if (t.Date == now.Date) return "今天" + at; if (t.Date == now.Date.AddDays(-1)) return "昨天" + at; return t.ToString(t.Year == now.Year ? "M月d日" : "yyyy年M月d日") + at;
+        string at = " " + t.ToString("HH:mm");
+        if (t.Date == now.Date) return "今天" + at;
+        if (t.Date == now.Date.AddDays(-1)) return "昨天" + at;
+        return t.ToString(t.Year == now.Year ? "M月d日" : "yyyy年M月d日") + at;
     }
 }

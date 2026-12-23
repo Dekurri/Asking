@@ -39,14 +39,24 @@ class Settings {
     }
     public bool Anthropic { get { return Format == "anthropic"; } }
     /// 够不够去问：地址对、有模型名、有 Key（本机的接口可以没有）
-    public bool Ready { get { try { return Client.Address(Url, Anthropic).IsLoopback && Model.Length > 0 || Model.Length > 0 && GetKey().Length > 0; } catch (UserError) { return false; } } }
+    public bool Ready {
+        get {
+            try {
+                return Client.Address(Url, Anthropic).IsLoopback && Model.Length > 0 || Model.Length > 0 && GetKey().Length > 0;
+            } catch (UserError) { return false; }
+        }
+    }
     /// Key 用 Windows 账号加密，换个账号或换台电脑就解不开
     public void SetKey(string t) {
         if (t == GetKey()) return;
-        Lock = t.Length == 0 ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(t), null, DataProtectionScope.CurrentUser));
+        Lock = t.Length == 0 ? ""
+            : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(t), null, DataProtectionScope.CurrentUser));
     }
     public string GetKey() {
-        try { return Lock.Length == 0 ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(Lock), null, DataProtectionScope.CurrentUser)); }
+        try {
+            return Lock.Length == 0 ? ""
+                : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(Lock), null, DataProtectionScope.CurrentUser));
+        }
         catch (Exception) { return ""; }
     }
 }
@@ -59,6 +69,7 @@ class Turn {
     public List<string> Pictures = new List<string>(); // data: 地址，按发送顺序
     public bool Whole;                                 // 第一张是整个屏幕
     public bool Tiled, Marked, Lost, Think;            // Tiled：后面几张是整屏切成的小块；Marked：圈了重点；Lost：从历史里找回来的，当时的图已经没有了；Think：回答时开着思考
+    public Action Load;                                // 图还没准备好时，发送前先做这个
     public List<Source> Sources = new List<Source>();
     public object Calls;                               // OpenAI 格式：接口要求原样带回去的搜索记录
     public ArrayList Raw = new ArrayList(), Blocks;    // Anthropic 格式：正在收的内容块；完整答完后，追问时原样带回去的
@@ -70,13 +81,32 @@ class Turn {
     public int ByPicture, Opened;                      // 用图搜了几次、打开了几个网页
     /// 上网做了什么，写给用户看
     public string Looked { get {
-        var o = new List<string>(); if (Words.Count > 0) o.Add("搜了：" + string.Join("、", Words)); if (ByPicture > 0) o.Add("用图搜了 " + ByPicture + " 次"); if (Opened > 0) o.Add("打开了 " + Opened + " 个网页"); return string.Join("；", o);
+        var o = new List<string>();
+        if (Words.Count > 0) o.Add("搜了：" + string.Join("、", Words));
+        if (ByPicture > 0) o.Add("用图搜了 " + ByPicture + " 次");
+        if (Opened > 0) o.Add("打开了 " + Opened + " 个网页");
+        return string.Join("；", o);
     } }
     public long In, Hit, Out;
     readonly StringBuilder text = new StringBuilder();
     public string Answer { get { lock (text) return text.ToString(); } }
-    public void Add(string s) { if (mulling) { mulling = false; Took = unchecked(Environment.TickCount - start); } lock (text) text.Append(s); }
-    public void Clear() { lock (text) text.Clear(); Sources = new List<Source>(); Calls = Blocks = null; Raw = new ArrayList(); Note = Thought = ""; Words = new List<string>(); ByPicture = Opened = 0; In = Hit = Out = 0; Took = 0; mulling = false; start = Environment.TickCount; }
+    public void Add(string s) {
+        if (mulling) { mulling = false; Took = unchecked(Environment.TickCount - start); }
+        lock (text) text.Append(s);
+    }
+    public void Clear() {
+        lock (text) text.Clear();
+        Sources = new List<Source>();
+        Calls = Blocks = null;
+        Raw = new ArrayList();
+        Note = Thought = "";
+        Words = new List<string>();
+        ByPicture = Opened = 0;
+        In = Hit = Out = 0;
+        Took = 0;
+        mulling = false;
+        start = Environment.TickCount;
+    }
 }
 
 /// 在线接口，两种格式：OpenAI 兼容（/chat/completions）和 Anthropic 兼容（/v1/messages）
@@ -101,7 +131,8 @@ class Client {
         if (url.Length == 0) throw new UserError("还没填接口地址。");
         if (anthropic) { if (!url.EndsWith("/messages")) url += url.EndsWith("/v1") ? "/messages" : "/v1/messages"; }
         else if (!url.EndsWith("/chat/completions")) url += "/chat/completions";
-        if (!Uri.TryCreate(url, UriKind.Absolute, out to) || !(to.Scheme == "https" || to.Scheme == "http" && to.IsLoopback)) throw new UserError("接口地址要以 https:// 开头。");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out to) || !(to.Scheme == "https" || to.Scheme == "http" && to.IsLoopback))
+            throw new UserError("接口地址要以 https:// 开头。");
         return to;
     }
     public bool CanSearch { get { try { return set.Anthropic || DeepSeek(Address(set.Url, false)); } catch (UserError) { return false; } } }
@@ -112,21 +143,31 @@ class Client {
     static Dictionary<string, object> Map(params object[] kv) {
         var d = new Dictionary<string, object>(); for (int i = 0; i < kv.Length; i += 2) d[(string)kv[i]] = kv[i + 1]; return d;
     }
-    static object Get(object o, string k) { var d = o as Dictionary<string, object>; object v; return d != null && d.TryGetValue(k, out v) ? v : null; }
+    static object Get(object o, string k) {
+        var d = o as Dictionary<string, object>;
+        object v;
+        return d != null && d.TryGetValue(k, out v) ? v : null;
+    }
     static string Str(object o, string k) { return Get(o, k) as string ?? ""; }
     static object First(object list) { var a = list as ArrayList; return a != null && a.Count > 0 ? a[0] : null; }
-    static long Num(object o, string k) { object v = Get(o, k); try { return v == null ? 0 : Convert.ToInt64(v); } catch (Exception) { return 0; } }
+    static long Num(object o, string k) {
+        object v = Get(o, k);
+        try { return v == null ? 0 : Convert.ToInt64(v); } catch (Exception) { return 0; }
+    }
 
     static object Content(Turn t, bool anthropic) {
         if (t.Pictures.Count == 0) return t.Lost ? "（当时附了屏幕的图，现在已经看不到了，只剩下面的文字。）\n" + t.Question : t.Question;
         string ink = t.Marked ? "橙色的线是我随手画的，圈的是重点。" : ""; string tell = !t.Whole ? "图是我从屏幕上框选截下来的。" + ink
             : t.Pictures.Count == 1 ? "图是我现在的整个屏幕。" + ink
-            : t.Tiled ? "第 1 张图是我现在的整个屏幕；后面 " + (t.Pictures.Count - 1) + " 张是把同一个屏幕按从左到右、从上到下切成的小块，放大过，边上有点重叠，小字以小块为准。小块里还是糊的字不要猜，直接说看不清，让我用鼠标圈出来再问。" + ink
+            : t.Tiled ? "第 1 张图是我现在的整个屏幕；后面 " + (t.Pictures.Count - 1)
+                + " 张是把同一个屏幕按从左到右、从上到下切成的小块，放大过，边上有点重叠，小字以小块为准。小块里还是糊的字不要猜，直接说看不清，让我用鼠标圈出来再问。" + ink
             : "第 1 张图是我现在的整个屏幕；第 2 张图是我圈的地方，放大过。" + ink + "我问的多半是圈的地方。";
         var parts = new List<object> { Map("type", "text", "text", "（" + tell + "）\n" + t.Question) };
         foreach (string p in t.Pictures) {
             int a = p.IndexOf(';'), b = p.IndexOf(','); // data:image/png;base64,……
-            parts.Add(!anthropic ? Map("type", "image_url", "image_url", Map("url", p)) : Map("type", "image", "source", Map("type", "base64", "media_type", p.Substring(5, a - 5), "data", p.Substring(b + 1))));
+            parts.Add(
+                !anthropic ? Map("type", "image_url", "image_url", Map("url", p))
+                : Map("type", "image", "source", Map("type", "base64", "media_type", p.Substring(5, a - 5), "data", p.Substring(b + 1))));
         }
         return parts;
     }
@@ -136,7 +177,8 @@ class Client {
         foreach (var t in talk) {
             o.Add(Map("role", "user", "content", Content(t, anthropic)));
             if (t == now) break; if (t.Answer.Length == 0) continue; // 上次出错了，没有回答
-            var a = Map("role", "assistant", "content", anthropic && t.Blocks != null && t.Think == now.Think ? (object)t.Blocks : t.Answer);
+            var a = Map(
+                "role", "assistant", "content", anthropic && t.Blocks != null && t.Think == now.Think ? (object)t.Blocks : t.Answer);
             if (!anthropic && own && t.Think == now.Think && t.Calls != null) a["server_tool_calls"] = t.Calls;
             if (!anthropic && own && t.Think == now.Think && t.Thought.Length > 0) a["reasoning_content"] = t.Thought;
             o.Add(a);
@@ -145,19 +187,37 @@ class Client {
     }
     /// 问最后一条，前面的都当上文。答案边收边写进 Turn；status 在后台线程里调用
     public async Task Ask(IList<Turn> talk, bool search, Action<string> status, CancellationToken stop) {
-        bool anthropic = set.Anthropic; Uri to = Address(set.Url, anthropic); bool own = DeepSeek(to); string key = set.GetKey(); var now = talk[talk.Count - 1];
+        bool anthropic = set.Anthropic;
+        Uri to = Address(set.Url, anthropic);
+        bool own = DeepSeek(to);
+        string key = set.GetKey();
+        var now = talk[talk.Count - 1];
         if (set.Model.Trim().Length == 0) throw new UserError("还没填模型名。");
         search = search && (own || anthropic); now.Clear(); now.Think = own && (now.Deep ?? set.Think);
-        string role = Role + "今天是 " + DateTime.Now.ToString("yyyy-MM-dd") + "。" + (search ? "需要最新消息，或者对事实没有十足把握时，就上网核实，能用图搜的也可以用图搜；看图就能确定的不用查。" : "你现在不能上网，拿不准的最新消息要说明。");
+        string role = Role + "今天是 " + DateTime.Now.ToString("yyyy-MM-dd") + "。"
+            + (search ? "需要最新消息，或者对事实没有十足把握时，就上网核实，能用图搜的也可以用图搜；看图就能确定的不用查。" : "你现在不能上网，拿不准的最新消息要说明。");
         var messages = History(talk, now, anthropic, own); var ask = Map("model", set.Model.Trim(), "messages", messages, "stream", true);
-        if (anthropic) { ask["system"] = role; ask["max_tokens"] = 32000; } else { messages.Insert(0, Map("role", "system", "content", role)); ask["stream_options"] = Map("include_usage", true); }
+        if (anthropic) {
+            ask["system"] = role;
+            ask["max_tokens"] = 32000;
+        } else {
+            messages.Insert(0, Map("role", "system", "content", role));
+            ask["stream_options"] = Map("include_usage", true);
+        }
         if (own) ask["thinking"] = Map("type", now.Think ? "enabled" : "disabled"); // DeepSeek 打开思考后，搜索也会变成能打开网页细看的那种。别家没有统一的写法，由服务商决定
-        if (search) ask["tools"] = new object[] { anthropic && own ? Map("type", "deepseek_web_search", "name", "deepseek_web_search") : anthropic ? Map("type", "web_search_20250305", "name", "web_search", "max_uses", 5) : Map("type", "deepseek_web_search") };
+        if (search)
+            ask["tools"] = new object[] {
+                anthropic && own ? Map("type", "deepseek_web_search", "name", "deepseek_web_search") : anthropic
+                ? Map("type", "web_search_20250305", "name", "web_search", "max_uses", 5) : Map("type", "deepseek_web_search")
+            };
         var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }; string note = ""; int rests = 0;
         while (true) {
-            var req = new HttpRequestMessage(HttpMethod.Post, to) { Content = new StringContent(js.Serialize(ask), Encoding.UTF8, "application/json") };
+            var req = new HttpRequestMessage(HttpMethod.Post, to) {
+                Content = new StringContent(js.Serialize(ask), Encoding.UTF8, "application/json")
+            };
             if (anthropic) req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01"); // 各家都认的版本
-            if (key.Length > 0) req.Headers.TryAddWithoutValidation(anthropic ? "x-api-key" : "Authorization", anthropic ? key : "Bearer " + key);
+            if (key.Length > 0)
+                req.Headers.TryAddWithoutValidation(anthropic ? "x-api-key" : "Authorization", anthropic ? key : "Bearer " + key);
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stop)) {
                 limit.CancelAfter(Patience); HttpResponseMessage res;
                 try { res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false); }
@@ -168,11 +228,20 @@ class Client {
                     if (code >= 200 && code <= 299) {
                         string end = await Listen(res, now, js, key, anthropic, status, stop).ConfigureAwait(false);
                         if (end == "pause_turn" && now.Raw.Count > 0 && ++rests <= 4) { // 搜得久了，接口要歇一下：原样带回去，让它接着做
-                            messages = History(talk, now, true, own); messages.Add(Map("role", "assistant", "content", Kept(now.Raw))); ask["messages"] = messages; continue;
+                            messages = History(talk, now, true, own);
+                            messages.Add(Map("role", "assistant", "content", Kept(now.Raw)));
+                            ask["messages"] = messages;
+                            continue;
                         }
                         Finish(now, end); now.Note = (note + " " + now.Note).Trim(); return;
                     }
-                    string why = ""; bool full = false; try { var all = Parse(js, await res.Content.ReadAsStringAsync().ConfigureAwait(false)); why = Clean(Get(all, "error"), key); full = (code == 400 || code == 413 || code == 422) && Full(all); } catch (Exception) { }
+                    string why = "";
+                    bool full = false;
+                    try {
+                        var all = Parse(js, await res.Content.ReadAsStringAsync().ConfigureAwait(false));
+                        why = Clean(Get(all, "error"), key);
+                        full = (code == 400 || code == 413 || code == 422) && Full(all);
+                    } catch (Exception) { }
                     stop.ThrowIfCancellationRequested(); var before = talk.Where(t => t != now && t.Answer.Length > 0).ToList();
                     if (full) { // 去掉搜索也没用。Anthropic 格式会把留给回答的长度也算进去，先少留一点试试
                         if (anthropic && rests == 0 && (int)ask["max_tokens"] > 4096) { ask["max_tokens"] = 4096; continue; }
@@ -180,7 +249,10 @@ class Client {
                     }
                     if ((code == 400 || code == 422) && rests == 0) { // 有的接口不认这几样，一样样去掉再问
                         if (ask.Remove("tools")) {
-                            note = "这次没能联网搜索。"; if (anthropic) { foreach (var t in talk) t.Blocks = null; ask["messages"] = History(talk, now, true, own); } continue; // 没有搜索工具，也就不能带搜索记录
+                            // 没有搜索工具，也就不能带搜索记录
+                            note = "这次没能联网搜索。";
+                            if (anthropic) { foreach (var t in talk) t.Blocks = null; ask["messages"] = History(talk, now, true, own); }
+                            continue;
                         }
                         if (ask.Remove("stream_options") | ask.Remove("thinking")) continue;
                         if (anthropic && (int)ask["max_tokens"] > 4096) { ask["max_tokens"] = 4096; continue; }
@@ -192,8 +264,14 @@ class Client {
     }
     const string Long = "这段聊得太长，模型装不下了。点“新问题”重新开始。";
     /// 接口是不是在说整段对话装不下。各家说法不同，没有统一的错误码
-    static readonly Regex full = new Regex(@"(?i)context[ _](length|window|limit|size)|prompt (is too long|exceeds)|input (is too long|token count)|range of input length|model token limit|max message tokens|too many (input |prompt )?tokens|上下文|输入.{0,6}(过长|太长|超)");
-    static bool Full(object all) { object e = Get(all, "error"); return full.IsMatch(string.Join(" ", e as string ?? "", Str(e, "message"), Str(e, "code"), Str(e, "type"), Str(all, "message"), Str(all, "code"))); }
+    static readonly Regex full = new Regex(
+        @"(?i)context[ _](length|window|limit|size)|prompt (is too long|exceeds)|input (is too long|token count)|range of input length|model token limit|max message tokens|too many (input |prompt )?tokens|上下文|输入.{0,6}(过长|太长|超)"
+    );
+    static bool Full(object all) {
+        object e = Get(all, "error");
+        return full.IsMatch(
+            string.Join(" ", e as string ?? "", Str(e, "message"), Str(e, "code"), Str(e, "type"), Str(all, "message"), Str(all, "code")));
+    }
     /// seen：前面带图的问题答上来过，那就多半不是看不了图
     static string Explain(int code, bool pictures, bool seen) {
         if (code == 401 || code == 403) return "接口不认这个 Key（" + code + "），去设置里看一下。";
@@ -201,7 +279,8 @@ class Client {
         if (code == 404) return "接口说找不到，检查接口格式、地址和模型名（404）";
         if (code == 413) return "图太大，接口不收（413）。框小一点，关掉“整个屏幕”试试。";
         if (code == 429) return "问得太快或额度不够（429），等一会儿再试。";
-        if (pictures && (code == 400 || code == 415 || code == 422)) return (seen ? "接口没收下，可能是聊得太长，或者中途换的模型看不了图（" : "接口没收下，这个模型可能看不了图（") + code + "）";
+        if (pictures && (code == 400 || code == 415 || code == 422))
+            return (seen ? "接口没收下，可能是聊得太长，或者中途换的模型看不了图（" : "接口没收下，这个模型可能看不了图（") + code + "）";
         return code >= 500 ? "接口那边出错了（" + code + "），等一会儿再试。" : "接口出错了（" + code + "）";
     }
     /// 接口自己说的原因，截短，并去掉可能带出来的 Key
@@ -210,12 +289,15 @@ class Client {
         return s.Length == 0 ? "" : "：" + (s.Length > 90 ? s.Substring(0, 90) + "…" : s);
     }
 
-    async Task<string> Listen(HttpResponseMessage res, Turn t, JavaScriptSerializer js, string key, bool anthropic, Action<string> status, CancellationToken stop) {
+    async Task<string> Listen(
+        HttpResponseMessage res, Turn t, JavaScriptSerializer js, string key, bool anthropic, Action<string> status, CancellationToken stop
+    ) {
         string kind = res.Content.Headers.ContentType == null ? "" : res.Content.Headers.ContentType.MediaType, end = "";
         try {
             using (var r = new StreamReader(await res.Content.ReadAsStreamAsync().ConfigureAwait(false), Encoding.UTF8)) {
                 if (kind == "application/json") { // 不会边写边出的接口，一次给完
-                    var all = Parse(js, await Wait(r.ReadToEndAsync(), stop).ConfigureAwait(false)); if (all == null) throw new UserError("接口的回答看不懂，可能选错了接口格式。");
+                    var all = Parse(js, await Wait(r.ReadToEndAsync(), stop).ConfigureAwait(false));
+                    if (all == null) throw new UserError("接口的回答看不懂，可能选错了接口格式。");
                     end = anthropic ? Message(all, t, key, status) : Take(all, "message", t, key, status);
                 } else while (true) {
                     string line = await Wait(r.ReadLineAsync(), stop).ConfigureAwait(false);
@@ -223,7 +305,8 @@ class Client {
                     if (!line.StartsWith("data:")) continue;
                     line = line.Substring(5).Trim(); if (line == "[DONE]") { if (end.Length == 0) end = "stop"; break; }
                     var chunk = Parse(js, line); if (chunk == null) continue;
-                    string f = anthropic ? Event(chunk, js, t, key, status) : Take(chunk, "delta", t, key, status); if (f.Length > 0) end = f;
+                    string f = anthropic ? Event(chunk, js, t, key, status) : Take(chunk, "delta", t, key, status);
+                    if (f.Length > 0) end = f;
                     if (anthropic && Str(chunk, "type") == "message_stop") { if (end.Length == 0) end = "stop"; break; }
                 }
             }
@@ -237,7 +320,9 @@ class Client {
         bool full = end == "model_context_window_exceeded"; if (full && t.Answer.Trim().Length == 0) throw new UserError(Long);
         if (t.Answer.Trim().Length == 0) throw new UserError(end.Length == 0 ? "回答到一半断线了，再试一次。" : "它什么都没说，再试一次。");
         if (end == "end_turn" || end == "stop_sequence" || end == "stop") { if (t.Raw.Count > 0) t.Blocks = Kept(t.Raw); }
-        else if (full) t.Note = "没写完。" + Long; else if (end == "length" || end == "max_tokens" || end == "pause_turn") t.Note = "太长了，没写完。可以接着问“继续”。"; else if (end.Length == 0) t.Note = "中途断线了，后面可能没写完。";
+        else if (full) t.Note = "没写完。" + Long;
+        else if (end == "length" || end == "max_tokens" || end == "pause_turn") t.Note = "太长了，没写完。可以接着问“继续”。";
+        else if (end.Length == 0) t.Note = "中途断线了，后面可能没写完。";
     }
     async Task<string> Wait(Task<string> read, CancellationToken stop) {
         using (var c = CancellationTokenSource.CreateLinkedTokenSource(stop)) {
@@ -249,15 +334,27 @@ class Client {
         }
         return await read.ConfigureAwait(false);
     }
-    static Dictionary<string, object> Parse(JavaScriptSerializer js, string s) { try { return js.Deserialize<Dictionary<string, object>>(s); } catch (Exception) { return null; } }
+    static Dictionary<string, object> Parse(JavaScriptSerializer js, string s) {
+        try { return js.Deserialize<Dictionary<string, object>>(s); } catch (Exception) { return null; }
+    }
 
     /// 上网的一步：搜词、用图搜、打开网页、在网页里找
     static void Step(object a, string kind, Turn t, Action<string> status) {
         string what = Str(a, "action"); if (what.Length == 0) what = Str(a, "type");
-        if (what == "open_page") { t.Opened++; Uri u; status("正在看网页" + (Uri.TryCreate(Str(a, "url"), UriKind.Absolute, out u) ? "：" + u.Host : "…")); return; }
+        if (what == "open_page") {
+            t.Opened++;
+            Uri u;
+            status("正在看网页" + (Uri.TryCreate(Str(a, "url"), UriKind.Absolute, out u) ? "：" + u.Host : "…"));
+            return;
+        }
         if (what == "find_in_page") { status("正在网页里找：" + Short(Str(a, "pattern"))); return; }
-        var list = Get(a, "queries") as ArrayList; var q = (list ?? new ArrayList()).Cast<object>().Select(x => x as string).Concat(new[] { Str(a, "query") }).Where(x => !string.IsNullOrEmpty(x)).ToList();
-        if (q.Count > 0) { foreach (string w in q) if (!t.Words.Contains(w)) t.Words.Add(w); status("正在上网查：" + Short(string.Join("、", q))); }
+        var list = Get(a, "queries") as ArrayList;
+        var q = (list ?? new ArrayList()).Cast<object>().Select(x => x as string).Concat(new[] { Str(a, "query") }).Where(
+            x => !string.IsNullOrEmpty(x)).ToList();
+        if (q.Count > 0) {
+            foreach (string w in q) if (!t.Words.Contains(w)) t.Words.Add(w);
+            status("正在上网查：" + Short(string.Join("、", q)));
+        }
         else if (kind.Contains("image") || list != null) { t.ByPicture++; status("正在用图搜…"); }
         else status("正在上网查…");
     }
@@ -266,13 +363,16 @@ class Client {
     /// 收下一块，返回结束原因（没结束就是空的）
     static string Take(Dictionary<string, object> chunk, string part, Turn t, string key, Action<string> status) {
         if (Get(chunk, "error") != null) throw new UserError("接口中途出错了" + Clean(Get(chunk, "error"), key));
-        var u = Get(chunk, "usage"); if (u != null) { t.In = Num(u, "prompt_tokens"); t.Out = Num(u, "completion_tokens"); t.Hit = Num(u, "prompt_cache_hit_tokens"); }
+        var u = Get(chunk, "usage");
+        if (u != null) { t.In = Num(u, "prompt_tokens"); t.Out = Num(u, "completion_tokens"); t.Hit = Num(u, "prompt_cache_hit_tokens"); }
         object c = First(Get(chunk, "choices")), d = Get(c, part);
         object ev = Get(c, "server_tool_event") ?? Get(chunk, "server_tool_event") ?? Get(d, "server_tool_event");
         if (ev != null && Str(ev, "type") == "call_started") {
             object call = Get(ev, "call"); Step(Get(call, "action"), Str(call, "kind"), t, status);
         }
-        string th = Str(d, "reasoning_content"); if (th.Length == 0) th = Str(d, "reasoning"); if (th.Length > 0) { t.Mull(th); status("正在想…"); }
+        string th = Str(d, "reasoning_content");
+        if (th.Length == 0) th = Str(d, "reasoning");
+        if (th.Length > 0) { t.Mull(th); status("正在想…"); }
         string s = Str(d, "content"); if (s.Length > 0) { t.Add(s); status("正在写…"); }
         object calls = Get(d, "server_tool_calls"); if (calls != null) t.Calls = calls;
         object cites = Get(d, "annotations"); if (cites != null || calls != null) t.Sources = Cited(cites, calls);
@@ -280,23 +380,35 @@ class Client {
     }
     // ---- Anthropic 格式：答案是一块一块来的，有文字、思考、搜索、搜索结果 ----
     static void Used(object u, Turn t) {
-        if (Get(u, "input_tokens") != null) { t.Hit = Num(u, "cache_read_input_tokens"); t.In = Num(u, "input_tokens") + t.Hit + Num(u, "cache_creation_input_tokens"); }
+        if (Get(u, "input_tokens") != null) {
+            t.Hit = Num(u, "cache_read_input_tokens");
+            t.In = Num(u, "input_tokens") + t.Hit + Num(u, "cache_creation_input_tokens");
+        }
         if (Get(u, "output_tokens") != null) t.Out = Num(u, "output_tokens");
     }
-    static void Failed(object chunk, string key) { if (Get(chunk, "error") != null) throw new UserError("接口中途出错了" + Clean(Get(chunk, "error"), key)); }
+    static void Failed(object chunk, string key) {
+        if (Get(chunk, "error") != null) throw new UserError("接口中途出错了" + Clean(Get(chunk, "error"), key));
+    }
     static void Begin(object block, Turn t, Action<string> status) {
         var b = block as Dictionary<string, object>; if (b == null) return; string kind = Str(b, "type");
         if (kind == "text") {
-            bool after = t.Raw.Count > 0 && Str(t.Raw[t.Raw.Count - 1], "type") != "text"; if (after && t.Answer.Length > 0 && !t.Answer.EndsWith("\n")) t.Add("\n\n"); // 搜索前后的话分开
+            // 搜索前后的话分开
+            bool after = t.Raw.Count > 0 && Str(t.Raw[t.Raw.Count - 1], "type") != "text";
+            if (after && t.Answer.Length > 0 && !t.Answer.EndsWith("\n")) t.Add("\n\n");
             if (Str(b, "text").Length > 0) t.Add(Str(b, "text"));
-        } else if (kind == "server_tool_use") status("正在上网查…"); else if (kind == "thinking") { t.Mull((t.Thought.Length > 0 ? "\n\n" : "") + Str(b, "thinking")); status("正在想…"); }
+        } else if (kind == "server_tool_use") status("正在上网查…");
+        else if (kind == "thinking") { t.Mull((t.Thought.Length > 0 ? "\n\n" : "") + Str(b, "thinking")); status("正在想…"); }
         t.Raw.Add(b);
     }
     static string Message(Dictionary<string, object> all, Turn t, string key, Action<string> status) {
-        Failed(all, key); Used(Get(all, "usage"), t); foreach (object b in Get(all, "content") as ArrayList ?? new ArrayList()) Begin(b, t, status); return Str(all, "stop_reason");
+        Failed(all, key);
+        Used(Get(all, "usage"), t);
+        foreach (object b in Get(all, "content") as ArrayList ?? new ArrayList()) Begin(b, t, status);
+        return Str(all, "stop_reason");
     }
     static string Event(Dictionary<string, object> e, JavaScriptSerializer js, Turn t, string key, Action<string> status) {
-        Failed(e, key); object d = Get(e, "delta"); var b = t.Raw.Count == 0 ? null : t.Raw[t.Raw.Count - 1] as Dictionary<string, object>; // 块是一个接一个来的，最后一个就是正在写的
+        // 块是一个接一个来的，最后一个就是正在写的
+        Failed(e, key); object d = Get(e, "delta"); var b = t.Raw.Count == 0 ? null : t.Raw[t.Raw.Count - 1] as Dictionary<string, object>;
         switch (Str(e, "type")) {
             case "message_start": Used(Get(Get(e, "message"), "usage"), t); break;
             case "content_block_start": Begin(Get(e, "content_block"), t, status); break;
@@ -308,22 +420,33 @@ class Client {
                     case "thinking_delta": b["thinking"] = Str(b, "thinking") + Str(d, "thinking"); t.Mull(Str(d, "thinking")); break;
                     case "signature_delta": b["signature"] = Str(b, "signature") + Str(d, "signature"); break;
                     case "input_json_delta": b["json"] = Str(b, "json") + Str(d, "partial_json"); break;
-                    case "citations_delta": var list = Get(b, "citations") as ArrayList; if (list == null) b["citations"] = list = new ArrayList(); list.Add(Get(d, "citation")); break;
+                    case "citations_delta": var list = Get(b, "citations") as ArrayList;
+                    if (list == null) b["citations"] = list = new ArrayList();
+                    list.Add(Get(d, "citation"));
+                    break;
                 }
                 break;
             case "content_block_stop":
                 if (b == null || Str(b, "type") != "server_tool_use") break;
-                if (b.ContainsKey("json")) { b["input"] = (object)Parse(js, Str(b, "json")) ?? new Dictionary<string, object>(); b.Remove("json"); } else if (Get(b, "input") == null) b["input"] = new Dictionary<string, object>();
+                if (b.ContainsKey("json")) {
+                    b["input"] = (object)Parse(js, Str(b, "json")) ?? new Dictionary<string, object>();
+                    b.Remove("json");
+                } else if (Get(b, "input") == null) b["input"] = new Dictionary<string, object>();
                 Step(Get(b, "input"), Str(b, "kind"), t, status); break;
             case "message_delta": Used(Get(e, "usage"), t); return Str(d, "stop_reason");
         }
         return "";
     }
     /// 追问时要原样带回去的内容块。空的文字块接口不收
-    static ArrayList Kept(ArrayList raw) { return new ArrayList(raw.Cast<object>().Where(b => Str(b, "type") != "text" || Str(b, "text").Length > 0).ToList()); }
+    static ArrayList Kept(ArrayList raw) {
+        return new ArrayList(raw.Cast<object>().Where(b => Str(b, "type") != "text" || Str(b, "text").Length > 0).ToList());
+    }
     static List<Source> Cited(ArrayList raw) {
         var cites = new ArrayList(); var found = new ArrayList();
-        foreach (object b in raw) { cites.AddRange(Get(b, "citations") as ArrayList ?? new ArrayList()); if (Str(b, "type") == "web_search_tool_result") found.AddRange(Get(b, "content") as ArrayList ?? new ArrayList()); }
+        foreach (object b in raw) {
+            cites.AddRange(Get(b, "citations") as ArrayList ?? new ArrayList());
+            if (Str(b, "type") == "web_search_tool_result") found.AddRange(Get(b, "content") as ArrayList ?? new ArrayList());
+        }
         return Links(cites.Cast<object>(), found.Cast<object>());
     }
 
@@ -332,7 +455,8 @@ class Client {
         var o = new List<Source>();
         Action<object> add = x => {
             string url = Str(x, "url"), title = Regex.Replace(Str(x, "title"), "\\s+", " ").Trim(); Uri to;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out to) || to.Scheme != "https" && to.Scheme != "http" || o.Any(y => y.Url == url)) return;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out to) || to.Scheme != "https" && to.Scheme != "http" || o.Any(y => y.Url == url))
+                return;
             o.Add(new Source { Url = url, Title = title.Length == 0 ? to.Host : title });
         };
         foreach (object x in cites) add(x);
@@ -341,7 +465,9 @@ class Client {
     }
     static List<Source> Cited(object cites, object calls) {
         var found = new List<object>();
-        foreach (object step in calls as ArrayList ?? new ArrayList()) foreach (object call in Get(step, "calls") as ArrayList ?? new ArrayList()) found.AddRange((Get(call, "sources") as ArrayList ?? new ArrayList()).Cast<object>());
+        foreach (object step in calls as ArrayList ?? new ArrayList())
+            foreach (object call in Get(step, "calls") as ArrayList ?? new ArrayList())
+                found.AddRange((Get(call, "sources") as ArrayList ?? new ArrayList()).Cast<object>());
         return Links((cites as ArrayList ?? new ArrayList()).Cast<object>().Select(a => Get(a, "url_citation")), found);
     }
 
@@ -349,8 +475,13 @@ class Client {
     public string Cost(Turn t) { return Cost(t, DateTime.UtcNow); }
     public string Cost(Turn t, DateTime utc) {
         if (t.In + t.Out == 0) return "";
-        string m = set.Model.Trim(); bool known = DeepSeek(Address(set.Url, set.Anthropic)) && (m == "deepseek-flash" || m == "deepseek-v4-flash" || m == "deepseek-v4-flash-vision-exp"); if (!known) return "用了 " + (t.In + t.Out).ToString("N0") + " 个 token"; // 后两个是旧名字，按同样的价算
-        bool peak = utc.DayOfWeek != DayOfWeek.Saturday && utc.DayOfWeek != DayOfWeek.Sunday && (utc.Hour >= 1 && utc.Hour < 4 || utc.Hour >= 6 && utc.Hour < 10), usd = set.Coin == "USD";
+        // 后两个是旧名字，按同样的价算
+        string m = set.Model.Trim();
+        bool known = DeepSeek(Address(set.Url, set.Anthropic))
+            && (m == "deepseek-flash" || m == "deepseek-v4-flash" || m == "deepseek-v4-flash-vision-exp");
+        if (!known) return "用了 " + (t.In + t.Out).ToString("N0") + " 个 token";
+        bool peak = utc.DayOfWeek != DayOfWeek.Saturday && utc.DayOfWeek != DayOfWeek.Sunday
+            && (utc.Hour >= 1 && utc.Hour < 4 || utc.Hour >= 6 && utc.Hour < 10), usd = set.Coin == "USD";
         double sum = ((t.In - t.Hit) * (usd ? 0.3 : 2) + t.Hit * (usd ? 0.006 : 0.04) + t.Out * (usd ? 1.2 : 8)) / 1e6 * (peak ? 1 : 0.5);
         return sum < 0.0001 ? "本次不到 " + Money.Show(0.0001, set.Coin, 4) : "本次约 " + Money.Show(sum, set.Coin, 4);
     }
@@ -360,9 +491,12 @@ class Client {
     public async Task<Dictionary<string, double>> Left() {
         try {
             Uri from = Purse(Address(set.Url, set.Anthropic)); string key = set.GetKey(); if (from == null || key.Length == 0) return null;
-            using (var limit = new CancellationTokenSource(Math.Min(Patience, 10000))) using (var req = new HttpRequestMessage(HttpMethod.Get, from)) {
+            using (var limit = new CancellationTokenSource(Math.Min(Patience, 10000)))
+                using (var req = new HttpRequestMessage(HttpMethod.Get, from)) {
                 req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
-                using (var res = await http.SendAsync(req, limit.Token).ConfigureAwait(false)) return (int)res.StatusCode != 200 ? null : Money.Read(from, Parse(new JavaScriptSerializer(), await res.Content.ReadAsStringAsync().ConfigureAwait(false)));
+                using (var res = await http.SendAsync(req, limit.Token).ConfigureAwait(false))
+                    return (int)res.StatusCode != 200 ? null
+                        : Money.Read(from, Parse(new JavaScriptSerializer(), await res.Content.ReadAsStringAsync().ConfigureAwait(false)));
             }
         } catch (Exception) { return null; }
     }
@@ -373,6 +507,7 @@ class Client {
         await Ask(new[] { t }, true, x => { }, CancellationToken.None).ConfigureAwait(false);
         bool sees = Regex.Replace(t.Answer, "[^0-9]", "").Contains(answer);
         if (!sees) throw new UserError("连上了，但它没认出图里的字，这个模型可能看不了图。");
-        return "连上了，能看图，" + (!CanSearch ? "不能联网搜索" : t.Note.Length > 0 ? "但搜索用不了" : DeepSeek(Address(set.Url, set.Anthropic)) ? "能搜索" : "搜索要实际问一次才知道");
+        return "连上了，能看图，"
+            + (!CanSearch ? "不能联网搜索" : t.Note.Length > 0 ? "但搜索用不了" : DeepSeek(Address(set.Url, set.Anthropic)) ? "能搜索" : "搜索要实际问一次才知道");
     }
 }
