@@ -19,7 +19,7 @@ class Settings {
     public string Format = "openai", Url = "", Model = "", Lock = ""; // Format：openai 或 anthropic
     public int Mod = 2, Vk = 0x78; // Ctrl+F9
     public bool Search = true, Whole = false, Think = true, ShowThought = true; // Whole：默认带上整个屏幕；ShowThought：答案上面显示思考过程
-    public bool Pet = true, PetMoved = false; public double PetX, PetY; // 桌面小人：显不显示、拖到了哪
+    public bool Pet = true, PetMoved = false, Walk = false; public double PetX, PetY; // 桌面小人：显不显示、拖到了哪、自己走不走动
     public int Size = 1;
     public string Coin = "CNY"; // 金额用什么货币显示：CNY 或 USD
     public double Wide = 500, High = 640;

@@ -379,7 +379,7 @@ class PastView : Grid {
 
 /// 设置页的内容
 class SetView : StackPanel {
-    readonly Settings set; readonly TextBlock say, keySay; readonly TextBox url, model, hot; readonly PasswordBox key; readonly RadioButton open, anth; readonly RadioButton[] size = new RadioButton[3], coin = new RadioButton[2]; readonly CheckBox web, only, think, show, pet, boot; readonly TextBlock bootSay; readonly TextBlock thinkSay; bool filling; string asked = "";
+    readonly Settings set; readonly TextBlock say, keySay; readonly TextBox url, model, hot; readonly PasswordBox key; readonly RadioButton open, anth; readonly RadioButton[] size = new RadioButton[3], coin = new RadioButton[2]; readonly CheckBox web, only, think, show, pet, walk, boot; readonly TextBlock bootSay; readonly TextBlock thinkSay; bool filling; string asked = "";
     public Func<System.Threading.Tasks.Task<string>> Try; public Func<int, int, bool> Hotkey = (m, v) => true; public event Action Close, Quit, Pet;
 
     static Grid Field(string name, UIElement e) {
@@ -411,7 +411,7 @@ class SetView : StackPanel {
         Children.Add(Field("默认打开", Look.Row(web, only)));
         think = Look.Switch("", true); think.Margin = new Thickness(-7, 0, 12, 0); thinkSay = Look.Text("", 12.5, Look.Mute); think.Click += delegate { set.Think = think.IsChecked == true; set.Save(); }; Children.Add(Field("深度思考", Look.Row(think, thinkSay)));
         show = Look.Switch("", true); show.Margin = new Thickness(-7, 0, 12, 0); show.Click += delegate { set.ShowThought = show.IsChecked == true; set.Save(); }; Children.Add(Field("思考过程", Look.Row(show, Look.Text("显示在答案上面，点一下展开或收起", 12.5, Look.Mute))));
-        pet = Look.Switch("", true); pet.Margin = new Thickness(-7, 0, 12, 0); pet.Click += delegate { set.Pet = pet.IsChecked == true; set.Save(); if (Pet != null) Pet(); }; Children.Add(Field("桌面小人", Look.Row(pet, Look.Text("点一下提问，拖动挪位置，右键出菜单", 12.5, Look.Mute))));
+        pet = Look.Switch("", true); pet.Margin = new Thickness(-7, 0, 12, 0); pet.Click += delegate { set.Pet = pet.IsChecked == true; walk.IsEnabled = set.Pet; set.Save(); if (Pet != null) Pet(); }; walk = Look.Switch("自己走动", false); walk.Margin = new Thickness(24, 0, 0, 0); walk.Click += delegate { set.Walk = walk.IsChecked == true; set.Save(); if (Pet != null) Pet(); }; Children.Add(Field("桌面小人", Look.Row(pet, Look.Text("点一下提问，右键出菜单", 12.5, Look.Mute), walk)));
         boot = Look.Switch("", false); boot.Margin = new Thickness(-7, 0, 12, 0); bootSay = Look.Text("", 12.5, Look.Mute); boot.Click += delegate { bool want = boot.IsChecked == true; bootSay.Text = Boot.Set(want) ? BootSays : "没改成，可能被安全软件拦下了"; boot.IsChecked = Boot.On; }; Children.Add(Field("开机启动", Look.Row(boot, bootSay)));
         for (int i = 0; i < 3; i++) { int n = i; size[i] = Pick("size", new[] { "小", "中", "大" }[i], () => { if (filling) return; set.Size = n; set.Save(); }); }
         for (int i = 0; i < 2; i++) { string c = new[] { "CNY", "USD" }[i]; coin[i] = Pick("coin", new[] { "人民币", "美元" }[i], () => { if (filling) return; set.Coin = c; set.Save(); }); } var money = Look.Text("金额显示", 13, Look.Mute); money.Margin = new Thickness(18, 0, 14, 0); Children.Add(Field("文字大小", Look.Row(Look.Row(size), money, Look.Row(coin))));
@@ -420,10 +420,10 @@ class SetView : StackPanel {
     public void Tell(string s, Brush c) { say.Text = s; say.Foreground = c; }
     public string Said { get { return say.Text; } }
     public void Fill() {
-        filling = true; url.Text = set.Url; model.Text = set.Model; key.Password = set.GetKey(); hot.Text = KeyName(set.Mod, set.Vk); web.IsChecked = set.Search; only.IsChecked = set.Whole; think.IsChecked = set.Think; show.IsChecked = set.ShowThought; pet.IsChecked = set.Pet; boot.IsChecked = Boot.On; bootSay.Text = BootSays; Know(); size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true; coin[set.Coin == "USD" ? 1 : 0].IsChecked = true;
+        filling = true; url.Text = set.Url; model.Text = set.Model; key.Password = set.GetKey(); hot.Text = KeyName(set.Mod, set.Vk); web.IsChecked = set.Search; only.IsChecked = set.Whole; think.IsChecked = set.Think; show.IsChecked = set.ShowThought; pet.IsChecked = set.Pet; walk.IsChecked = set.Walk; walk.IsEnabled = set.Pet; boot.IsChecked = Boot.On; bootSay.Text = BootSays; Know(); size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true; coin[set.Coin == "USD" ? 1 : 0].IsChecked = true;
         anth.IsChecked = set.Anthropic; open.IsChecked = !set.Anthropic; filling = false;
     }
-    const string BootSays = "登录 Windows 后自己打开，安静待在右下角"; public CheckBox BootBox { get { return boot; } }
+    const string BootSays = "登录 Windows 后自己打开，安静待在右下角"; public CheckBox BootBox { get { return boot; } } public CheckBox WalkBox { get { return walk; } }
     /// 思考开关对现在的接口有没有用
     void Know() { bool can = new Client(set).CanThink; think.IsEnabled = can; thinkSay.Text = can ? "先想清楚再回答，更准；关掉更快，但容易认错" : "这家接口的思考由服务商决定，这里管不了"; }
     public CheckBox Think { get { return think; } } public CheckBox ShowBox { get { return show; } } public RadioButton[] Coin { get { return coin; } } public string ThinkSaid { get { return thinkSay.Text; } } // 自测用

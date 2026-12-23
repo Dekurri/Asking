@@ -21,6 +21,10 @@ static class Native {
     public static void Quiet(IntPtr h) { SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x08000000 | 0x80); }
     public static void OnTop(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x13); }
     [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Time; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput i);
+    /// 键盘鼠标多久没人动了（毫秒）。只知道时间，不知道按了什么
+    public static double Away() { var i = new LastInput { Size = 8 }; return GetLastInputInfo(ref i) ? unchecked((uint)Environment.TickCount - i.Time) : 0; }
 }
 
 static class Shot {

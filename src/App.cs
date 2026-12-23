@@ -17,7 +17,7 @@ using PointF = System.Drawing.PointF;
 
 [assembly: System.Reflection.AssemblyTitle("Asking")]
 [assembly: System.Reflection.AssemblyProduct("Asking")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
 
 /// 开机自动启动：当前 Windows 账号的“启动”记录，默认没有。程序挪了地方就算没开
 static class Boot {
@@ -41,14 +41,14 @@ class Hub {
         answer.Ask += q => { var t = new Turn { Question = q }; talk.Add(t); answer.Begin(t, null); Run(); };
         answer.Stop += () => { if (job != null) job.Cancel(); }; answer.New += Start; answer.Close += () => answerWin.Hide(); answer.Retry += () => { answer.Wipe(); Run(); };
         pages.Children.Add(answer); pages.Children.Add(past); Page(false); answer.Old += ShowPast; past.Back += () => Page(false); past.Close += () => answerWin.Hide(); past.Open += Reopen; past.Gone += Forget;
-        pet = new Pet(scale) { ToolTip = null }; pet.Tapped += Tap; pet.Dropped += () => { Settle(new Point(pet.Left, pet.Top)); set.PetMoved = true; set.PetX = pet.Left; set.PetY = pet.Top; set.Save(); }; desk.Pet += ShowPet;
-        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += Moved;
+        pet = new Pet(scale) { ToolTip = null, Area = () => Ground(new Rect(pet.Left, pet.Top, pet.Width, pet.Height)) }; pet.Tapped += Tap; pet.Dropped += () => { Settle(new Point(pet.Left, pet.Top)); set.PetMoved = true; set.PetX = pet.Left; set.PetY = pet.Top; set.Save(); }; desk.Pet += ShowPet;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += Moved; Microsoft.Win32.SystemEvents.PowerModeChanged += Woke;
         desk.Close += () => deskWin.Hide(); desk.Quit += () => Leave();
-        paint.Tick += delegate { answer.Refresh(); if (answer.Busy) answer.Working(true, doing + (since.Elapsed.TotalSeconds < 3 ? "" : "　" + (int)since.Elapsed.TotalSeconds + " 秒")); };
+        paint.Tick += delegate { answer.Refresh(); if (answer.Busy) answer.Working(true, doing + (since.Elapsed.TotalSeconds < 3 ? "" : "　" + (int)since.Elapsed.TotalSeconds + " 秒")); if (job != null) pet.Life.Do(Now(doing)); };
         hook = new HwndSource(new HwndSourceParameters("Asking") { Width = 0, Height = 0, WindowStyle = 0 }); hook.AddHook((IntPtr h, int m, IntPtr w, IntPtr l, ref bool done) => { if (m == 0x312) { done = true; Start(); } return IntPtr.Zero; });
         using (var i = typeof(Hub).Assembly.GetManifestResourceStream("app.ico")) tray.Icon = new System.Drawing.Icon(i, Forms.SystemInformation.SmallIconSize); tray.Text = "Asking"; tray.MouseClick += (o, e) => { if (e.Button == Forms.MouseButtons.Left) OpenDesk(); };
-        menu = new Forms.ContextMenuStrip(); var one = menu.Items.Add("提问", null, delegate { Later(Start); }); var last = menu.Items.Add("上次的答案", null, delegate { ShowAnswer(); }); menu.Items.Add("历史", null, delegate { ShowPast(); }); menu.Items.Add("设置", null, delegate { OpenDesk(); }); var figure = new Forms.ToolStripMenuItem("显示小人", null, delegate { set.Pet = !set.Pet; set.Save(); ShowPet(); desk.Fill(); }); menu.Items.Add(figure); menu.Items.Add(new Forms.ToolStripSeparator()); menu.Items.Add("退出", null, delegate { Leave(); });
-        menu.Opening += delegate { one.Text = "提问（" + SetView.KeyName(set.Mod, set.Vk) + "）"; last.Enabled = talk.Count > 0; figure.Checked = set.Pet; pet.CanTop = false; }; menu.Closed += delegate { pet.CanTop = true; }; pet.Menu += () => { front = Native.GetForegroundWindow(); Native.SetForegroundWindow(hook.Handle); menu.Show(Forms.Cursor.Position); }; // 先拿到焦点，点别处菜单才会自己收起
+        menu = new Forms.ContextMenuStrip(); var one = menu.Items.Add("提问", null, delegate { Later(Start); }); var last = menu.Items.Add("上次的答案", null, delegate { ShowAnswer(); }); menu.Items.Add("历史", null, delegate { ShowPast(); }); menu.Items.Add("设置", null, delegate { OpenDesk(); }); var figure = new Forms.ToolStripMenuItem("显示小人", null, delegate { set.Pet = !set.Pet; set.Save(); ShowPet(); desk.Fill(); }); menu.Items.Add(figure); var nap = menu.Items.Add("让小人睡觉", null, delegate { pet.Life.Nap(); }); menu.Items.Add(new Forms.ToolStripSeparator()); menu.Items.Add("退出", null, delegate { Leave(); });
+        menu.Opening += delegate { one.Text = "提问（" + SetView.KeyName(set.Mod, set.Vk) + "）"; last.Enabled = talk.Count > 0; figure.Checked = nap.Enabled = set.Pet; nap.Text = pet.Life.Asleep ? "叫醒小人" : "让小人睡觉"; pet.CanTop = false; }; menu.Closed += delegate { pet.CanTop = true; }; pet.Menu += () => { front = Native.GetForegroundWindow(); Native.SetForegroundWindow(hook.Handle); menu.Show(Forms.Cursor.Position); }; // 先拿到焦点，点别处菜单才会自己收起
         tray.ContextMenuStrip = menu;
     }
     /// 接口填好了就安静待着，看得到小人就够了；boot：开机自己启动的
@@ -56,7 +56,7 @@ class Hub {
         tray.Visible = true; bool ok = Hot(set.Mod, set.Vk); ShowPet();
         if (!ok || !set.Ready || !boot && !set.Pet) OpenDesk(); if (!ok) desk.Tell("快捷键 " + SetView.KeyName(set.Mod, set.Vk) + " 被别的软件占用了，在下面换一个。", Look.Bad);
     }
-    public void Shut() { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= Moved; Native.UnregisterHotKey(hook.Handle, 1); Cut(); tray.Visible = false; tray.Dispose(); hook.Dispose(); }
+    public void Shut() { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= Moved; Microsoft.Win32.SystemEvents.PowerModeChanged -= Woke; Native.UnregisterHotKey(hook.Handle, 1); Cut(); tray.Visible = false; tray.Dispose(); hook.Dispose(); }
     bool Register(int mod, int vk) {
         Native.UnregisterHotKey(hook.Handle, 1); if (Native.RegisterHotKey(hook.Handle, 1, (uint)mod | 0x4000, (uint)vk)) return true;
         Native.RegisterHotKey(hook.Handle, 1, (uint)set.Mod | 0x4000, (uint)set.Vk); return false; // 新的不行，就还用原来的
@@ -68,10 +68,15 @@ class Hub {
     // ---- 桌面小人 ----
     /// 点一下就提问。只有答案还在写、窗口又收起来了，才是把它叫回来，免得打断
     void Tap() { if (answer.Busy && !answerWin.IsVisible) ShowAnswer(); else Start(); }
-    void Settle(Point p) { p = Pet.Fit(new Rect(p.X, p.Y, pet.Width, pet.Height), Forms.Screen.AllScreens.Select(s => { var r = s.WorkingArea; return new Rect(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale); })); pet.Left = p.X; pet.Top = p.Y; }
-    void Home() { var r = Forms.Screen.PrimaryScreen.WorkingArea; Settle(set.PetMoved ? new Point(set.PetX, set.PetY) : new Point(r.Right / scale - pet.Width - 24, r.Bottom / scale - pet.Height - 24)); }
+    /// 界面上写的进度，对应小人在演什么
+    public static Doing Now(string doing) { return doing.StartsWith("正在写") ? Doing.Write : doing.StartsWith("正在想") || doing.StartsWith("正在看…") ? Doing.Think : Doing.Look; }
+    IEnumerable<Rect> Grounds() { return Forms.Screen.AllScreens.Select(s => { var r = s.WorkingArea; return new Rect(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale); }); }
+    Rect Ground(Rect me) { var mid = new Point(me.X + me.Width / 2, me.Y + me.Height / 2); return Grounds().Where(r => r.Contains(mid)).DefaultIfEmpty(Rect.Empty).First(); }
+    void Settle(Point p) { pet.Put(Pet.Fit(new Rect(p.X, p.Y, pet.Width, pet.Height), Grounds())); }
+    void Woke(object o, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode == Microsoft.Win32.PowerModes.Resume) pet.Dispatcher.BeginInvoke((Action)pet.Life.Hello); }
+    bool placed; void Home() { placed = true; var r = Forms.Screen.PrimaryScreen.WorkingArea; Settle(set.PetMoved ? new Point(set.PetX, set.PetY) : new Point(r.Right / scale - pet.Width - 24, r.Bottom / scale - pet.Height - 24)); }
     void Moved(object o, EventArgs e) { pet.Dispatcher.BeginInvoke((Action)Home); } // 换了分辨率或拔了屏幕，别留在外面
-    void ShowPet() { if (!set.Pet || ask != null) { pet.Hide(); return; } if (!pet.IsVisible) { Home(); pet.Show(); } }
+    void ShowPet() { pet.Life.Roam = set.Walk; if (!set.Walk) pet.Life.Halt(); if (!set.Pet || ask != null) { pet.Hide(); return; } if (!pet.IsVisible) { if (!placed) Home(); pet.Show(); } } // 散步走开了的，藏起来再出来还在那儿
 
     // ---- 历史 ----
     void Page(bool old) { past.Visibility = old ? Visibility.Visible : Visibility.Collapsed; answer.Visibility = old ? Visibility.Collapsed : Visibility.Visible; }
@@ -82,7 +87,7 @@ class Hub {
     void Reopen(Record r) { if (now != null && now.Id == r.Id) { Page(false); return; } Cut(); now = r; talk.Clear(); talk.AddRange(r.Talk()); webNow = set.Search; thinkNow = set.Think; answer.Load(r, talk); Page(false); }
     /// 删掉的正好是开着的这次，就把它也清掉，不然接着问又会存回来
     void Forget(Record r) {
-        bool mine = now != null && (r == null || r.Id == now.Id); if (mine) { if (job != null) { job.Cancel(); job = null; paint.Stop(); } now = null; talk.Clear(); answer.Reset(); }
+        bool mine = now != null && (r == null || r.Id == now.Id); if (mine) { if (job != null) { job.Cancel(); job = null; paint.Stop(); } pet.Life.End(null); now = null; talk.Clear(); answer.Reset(); }
         bool ok = Past.Delete(r); if (r == null || mine || !ok) ShowPast();
     }
     /// 存进历史。没有回答的不存
@@ -91,7 +96,7 @@ class Hub {
         now.Turns = said; now.When = DateTime.UtcNow.Ticks; if (!Past.Save(now)) answer.Tell("历史没存上，看看程序所在的文件夹能不能写");
     }
     /// 还在回答时要换别的：停下，已经写出来的留进历史
-    void Cut() { if (job == null) return; job.Cancel(); job = null; paint.Stop(); talk[talk.Count - 1].Note = "停下了。"; Keep(); }
+    void Cut() { pet.Life.End(null); if (job == null) return; job.Cancel(); job = null; paint.Stop(); talk[talk.Count - 1].Note = "停下了。"; Keep(); }
 
     public void OpenDesk() {
         if (deskWin == null) { deskWin = new Sheet(desk, "Asking 设置") { SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterScreen }; }
@@ -112,7 +117,7 @@ class Hub {
         view.Cancel += () => { close(); shot.Dispose(); if (had) answerWin.Show(); };
         view.Send += async q => {
             webNow = mine.Web.IsChecked == true; thinkNow = mine.Deep.IsChecked == true; var box = mine.Part; var marks = mine.Strokes.ToList(); var crops = mine.Crops(); bool whole = mine.All.IsChecked == true; close(); Cut();
-            var t = new Turn { Question = q, Whole = whole, Marked = marks.Count > 0 }; talk.Clear(); talk.Add(t); var rec = now = new Record(); answer.Reset(); answer.Begin(t, crops); doing = whole || box != null ? "正在看…" : "正在想…"; answer.Working(true, doing);
+            var t = new Turn { Question = q, Whole = whole, Marked = marks.Count > 0 }; talk.Clear(); talk.Add(t); var rec = now = new Record(); answer.Reset(); answer.Begin(t, crops); doing = whole || box != null ? "正在看…" : "正在想…"; answer.Working(true, doing); pet.Life.Do(Doing.Think);
             Place(r, box ?? System.Drawing.Rectangle.Empty); ShowAnswer(); t.Tiled = whole && box == null; t.Pictures = await Task.Run(() => { using (shot) { rec.Pictures = Pictures.Small(shot, box, marks); return Pictures.Build(shot, box, marks, whole); } }); if (talk.Count == 1 && talk[0] == t) Run();
         };
         ask.Closing += (o, e) => { if (ask == win) { ask = null; view = null; ShowPet(); } }; // Alt+F4
@@ -134,10 +139,10 @@ class Hub {
 
     async void Run() {
         if (job != null) job.Cancel(); var mine = job = new CancellationTokenSource(); string error = null; var turns = talk.ToList(); var now = turns[turns.Count - 1]; now.Deep = thinkNow;
-        doing = now.Pictures.Count > 0 ? "正在看…" : "正在想…"; answer.Working(true, doing); since.Restart(); paint.Start();
+        doing = now.Pictures.Count > 0 ? "正在看…" : "正在想…"; answer.Working(true, doing); pet.Life.Do(Doing.Think); since.Restart(); paint.Start();
         try { await Task.Run(() => client.Ask(turns, webNow, s => { if (job == mine) doing = s; }, mine.Token)); }
         catch (OperationCanceledException) { now.Note = "停下了。"; } catch (UserError e) { error = e.Message; } catch (Exception e) { error = "出错了：" + e.Message; }
-        if (job != mine) return; paint.Stop(); job = null; answer.Finish(error); Keep(); if (error == null) Purse(now);
+        if (job != mine) return; paint.Stop(); job = null; answer.Finish(error); pet.Life.End(error != null ? false : now.Note == "停下了。" ? (bool?)null : true); Keep(); if (error == null) Purse(now);
     }
     /// 答完了，看看账户还剩多少。查到时已经在问别的，就不写了
     async void Purse(Turn t) {
