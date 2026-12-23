@@ -141,7 +141,7 @@ class AskView : Grid {
 
         Input = new TextBox { FontSize = 17, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, CaretBrush = Look.Mark, VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 38, MaxHeight = 130, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Cursor = Cursors.IBeam, MaxLength = 4000 };
         Input.Resources.Add(typeof(ScrollBar), Look.Bar); Input.TextChanged += delegate { inkLast = false; }; PreviewKeyDown += Keys;
-        Only = Look.Switch("只发圈里的", set.OnlyCircled); Only.Margin = new Thickness(0, 0, 18, 0); bool can = new Client(set).CanSearch; Web = Look.Switch("联网搜索", can && set.Search); Web.IsEnabled = can; if (!can) { Web.ToolTip = "只有 DeepSeek 的接口能联网搜索"; ToolTipService.SetShowOnDisabled(Web, true); } Web.Margin = new Thickness(0, 0, 14, 0);
+        Only = Look.Switch("只发圈里的", set.OnlyCircled); Only.Margin = new Thickness(0, 0, 18, 0); bool can = new Client(set).CanSearch; Web = Look.Switch("联网搜索", can && set.Search); Web.IsEnabled = can; if (!can) { Web.ToolTip = "现在用的接口没有自带联网搜索"; ToolTipService.SetShowOnDisabled(Web, true); } Web.Margin = new Thickness(0, 0, 14, 0);
         var chips = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (string c in new[] { "解释一下", "总结", "怎么解决" }) { string word = c; var b = Look.Button("Chip", c, () => Go(word)); b.FontSize = 13; b.Margin = new Thickness(0, 0, 8, 0); chips.Children.Add(b); }
         var bottom = Look.Ends(chips, Look.Row(Only, Web, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null)))); bottom.Margin = new Thickness(0, 12, 0, 0);
@@ -267,12 +267,17 @@ class AnswerView : Grid {
 
 /// 设置页的内容
 class SetView : StackPanel {
-    readonly Settings set; readonly TextBlock say, keySay; readonly TextBox url, model, hot; readonly PasswordBox key; readonly RadioButton deep, other; readonly RadioButton[] size = new RadioButton[3]; readonly CheckBox web, only; bool filling;
+    readonly Settings set; readonly TextBlock say, keySay; readonly TextBox url, model, hot; readonly PasswordBox key; readonly RadioButton open, anth; readonly RadioButton[] size = new RadioButton[3]; readonly CheckBox web, only; bool filling; string asked = "";
     public Func<System.Threading.Tasks.Task<string>> Try; public Func<int, int, bool> Hotkey = (m, v) => true; public event Action Close, Quit;
 
     static Grid Field(string name, UIElement e) {
         var g = new Grid { Margin = new Thickness(0, 0, 0, 11), MinHeight = 34 }; g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) }); g.ColumnDefinitions.Add(new ColumnDefinition());
         var t = Look.Text(name, 13, Look.Mute); t.HorizontalAlignment = HorizontalAlignment.Right; t.Margin = new Thickness(0, 0, 14, 0); g.Children.Add(t); g.Children.Add(Look.At(e, 0, 1)); return g;
+    }
+    /// 空着的时候，框里显示一句提示
+    static Grid Hint(TextBox box, string s) {
+        var g = new Grid(); var t = Look.Text(s, 13.5, Look.B(0xFF9A9EA8)); t.IsHitTestVisible = false; t.Margin = new Thickness(14, 0, 0, 0); box.TextChanged += delegate { t.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; };
+        g.Children.Add(box); g.Children.Add(t); return g;
     }
     static TextBox Box() { return new TextBox { Style = Look.Get("Box"), FontSize = 14 }; }
     static RadioButton Pick(string group, string s, Action f) { var r = new RadioButton { Style = Look.Get("Pick"), GroupName = group, Content = s, FontSize = 13, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }; r.Checked += delegate { f(); }; return r; }
@@ -281,9 +286,8 @@ class SetView : StackPanel {
         set = s; Margin = new Thickness(20, 16, 30, 18); Width = 530;
         var cross = Look.Button("Plain", "×", () => { if (Close != null) Close(); }); cross.FontSize = 20; var title = Look.Text("设置", 17, Look.Ink); title.FontWeight = FontWeights.Bold; var head = Look.Ends(title, cross); head.Margin = new Thickness(10, 0, -10, 14); Children.Add(head);
         url = Box(); model = Box(); key = new PasswordBox { Style = Look.Get("Box"), FontSize = 14 }; hot = Box(); hot.Width = 130; hot.IsReadOnly = true; hot.Cursor = Cursors.Hand;
-        deep = Pick("who", "DeepSeek", () => { if (filling) return; url.Text = new Settings().Url; model.Text = new Settings().Model; key.Password = set.Url == url.Text ? set.GetKey() : ""; }); other = Pick("who", "其他（OpenAI 兼容）", () => { if (filling) return; url.Text = ""; model.Text = ""; key.Password = ""; url.Focus(); }); // 不把这家的 Key 发给别家
-       
-        Children.Add(Field("服务商", Look.Row(deep, other))); Children.Add(Field("接口地址", url)); Children.Add(Field("Key", key)); Children.Add(Field("模型", model));
+        open = Pick("format", "OpenAI 兼容", () => { }); anth = Pick("format", "Anthropic 兼容", () => { });
+        Children.Add(Field("接口格式", Look.Row(open, anth))); Children.Add(Field("接口地址", Hint(url, "服务商给的 Base URL，https:// 开头"))); Children.Add(Field("Key", key)); Children.Add(Field("模型", Hint(model, "服务商写的模型名，要选能看图的")));
         say = Look.Text("Key 会加密存在本机。", 13, Look.Mute); say.Margin = new Thickness(12, 0, 0, 0); Button test = null; test = Look.Button("Dark", "保存并测试", async () => {
             string bad = Store(); if (bad != null) { Tell(bad, Look.Bad); return; } test.IsEnabled = false; Tell("正在测试…", Look.Mute);
             try { Tell(await Try(), Look.Good); } catch (UserError e) { Tell(e.Message, Look.Bad); } catch (Exception e) { Tell("出错了：" + e.Message, Look.Bad); } finally { test.IsEnabled = true; } });
@@ -300,16 +304,18 @@ class SetView : StackPanel {
     public string Said { get { return say.Text; } }
     public void Fill() {
         filling = true; url.Text = set.Url; model.Text = set.Model; key.Password = set.GetKey(); hot.Text = KeyName(set.Mod, set.Vk); web.IsChecked = set.Search; only.IsChecked = set.OnlyCircled; size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true;
-        bool own = set.Url.Contains("api.deepseek.com"); deep.IsChecked = own; other.IsChecked = !own; filling = false;
+        anth.IsChecked = set.Anthropic; open.IsChecked = !set.Anthropic; filling = false;
     }
     /// 存下来，有问题就说哪里不对
     public string Store() {
-        try { Client.Address(url.Text); } catch (UserError e) { return e.Message; }
-        if (model.Text.Trim().Length == 0) return "还没填模型名。"; if (key.Password.Trim().Length == 0 && !Client.Address(url.Text).IsLoopback) return "还没填 Key。";
-        set.Url = url.Text.Trim(); set.Model = model.Text.Trim(); try { set.SetKey(key.Password.Trim()); } catch (Exception) { return "Key 加密失败，没有保存。"; }
+        bool a = anth.IsChecked == true; Uri to; try { to = Client.Address(url.Text, a); } catch (UserError e) { return e.Message; }
+        if (model.Text.Trim().Length == 0) return "还没填模型名。"; if (key.Password.Trim().Length == 0 && !to.IsLoopback) return "还没填 Key。";
+        string old = ""; try { old = Client.Address(set.Url, set.Anthropic).Host; } catch (UserError) { }
+        if (old.Length > 0 && old != to.Host && asked != to.Host && key.Password.Length > 0 && key.Password == set.GetKey()) { asked = to.Host; key.Password = ""; return "接口换了一家，Key 要重新填。"; } // 不把这家的 Key 发给别家
+        set.Format = a ? "anthropic" : "openai"; set.Url = url.Text.Trim(); set.Model = model.Text.Trim(); try { set.SetKey(key.Password.Trim()); } catch (Exception) { return "Key 加密失败，没有保存。"; }
         return set.Save() ? null : "存不了设置，看看程序所在的文件夹能不能写。";
     }
-    public void Enter(string u, string m, string k) { url.Text = u; model.Text = m; key.Password = k; } public string KeyBox { get { return key.Password; } } public RadioButton Other { get { return other; } } public RadioButton Deep { get { return deep; } } // 自测用
+    public void Enter(string u, string m, string k) { url.Text = u; model.Text = m; key.Password = k; } public string KeyBox { get { return key.Password; } } public RadioButton Anth { get { return anth; } } // 自测用
     public void Pressed(Key k, ModifierKeys mod) {
         if (k == Key.LeftCtrl || k == Key.RightCtrl || k == Key.LeftAlt || k == Key.RightAlt || k == Key.LeftShift || k == Key.RightShift || k == Key.LWin || k == Key.RWin || k == Key.ImeProcessed || k == Key.None) return;
         int m = (int)(mod & (ModifierKeys.Alt | ModifierKeys.Control | ModifierKeys.Shift)), v = KeyInterop.VirtualKeyFromKey(k); bool f = k >= Key.F1 && k <= Key.F24;

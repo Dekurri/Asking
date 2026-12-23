@@ -53,7 +53,7 @@ class Hub {
     /// 截屏，进入圈画和提问。只截鼠标所在的那块屏幕
     public void Start() {
         if (ask != null) { ask.Activate(); return; }
-        if (set.GetKey().Length == 0 && set.Url == new Settings().Url) { OpenDesk(); desk.Tell("先填好 Key，再来问。", Look.Bad); return; }
+        if (!set.Ready) { OpenDesk(); desk.Tell("先把接口填好，再来问。", Look.Bad); return; }
         var before = Native.GetForegroundWindow(); bool had = answerWin != null && answerWin.IsVisible; if (had) answerWin.Hide(); if (deskWin != null) deskWin.Hide(); Native.DwmFlush(); Native.DwmFlush();
         var r = Forms.Screen.FromPoint(Forms.Cursor.Position).Bounds; GdiBitmap shot;
         try { shot = Grab(r); } catch (System.ComponentModel.Win32Exception) { if (had) answerWin.Show(); return; } // 锁屏时截不了

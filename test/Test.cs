@@ -31,6 +31,13 @@ class Fake {
     public static void Head(Stream s, string code, string type) { Raw(s, "HTTP/1.1 " + code + "\r\nContent-Type: " + type + "\r\nConnection: close\r\n\r\n"); }
     public static void Sse(Stream s, params string[] d) { Head(s, "200 OK", "text/event-stream"); foreach (var x in d) Raw(s, x.StartsWith(":") ? x + "\n\n" : "data: " + x + "\n\n"); }
     public static string D(string t) { return "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + t + "\"}}]}"; }
+    // Anthropic 格式的事件
+    public static void Events(Stream s, params string[] d) { Head(s, "200 OK", "text/event-stream"); foreach (var x in d) Raw(s, "event: x\ndata: " + x + "\n\n"); }
+    public static string Start(string type, string more = "") { return "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"" + type + "\"" + (type == "text" ? ",\"text\":\"\"" : "") + more + "}}"; }
+    public static string Delta(string type, string field) { return "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"" + type + "\"," + field + "}}"; }
+    public static string Text(string t) { return Delta("text_delta", "\"text\":\"" + t + "\""); }
+    public const string Stop = "{\"type\":\"content_block_stop\",\"index\":0}", Hello = "{\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"usage\":{\"input_tokens\":900,\"output_tokens\":1}}}", Ping = "{\"type\":\"ping\"}";
+    public static string Over(string why) { return "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"" + why + "\"},\"usage\":{\"input_tokens\":2000,\"cache_read_input_tokens\":1000,\"output_tokens\":500}}\n\ndata: {\"type\":\"message_stop\"}"; }
     public const string End = "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}";
     public const string Searched = "{\"choices\":[{\"index\":0,\"delta\":{\"annotations\":[{\"type\":\"url_citation\",\"url_citation\":{\"url\":\"https://example.com/a\",\"title\":\"第一篇\"}},{\"type\":\"url_citation\",\"url_citation\":{\"url\":\"javascript:alert(1)\",\"title\":\"坏的\"}},{\"type\":\"url_citation\",\"url_citation\":{\"url\":\"https://example.com/a\",\"title\":\"重复\"}}],\"server_tool_calls\":[{\"id\":\"keep-me\"}]},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3000,\"completion_tokens\":500,\"prompt_cache_hit_tokens\":1000}}";
 }
@@ -47,7 +54,7 @@ static class Test {
     static string Throws(Action a) { try { a(); return ""; } catch (UserError e) { return e.Message; } }
 
     static void Api() {
-        var f = new Fake(); var set = new Settings { Url = f.Url }; set.SetKey(KEY); Is("Key 加密后能解开", set.GetKey() == KEY); Is("存的不是明文", !set.Lock.Contains(KEY) && !set.Lock.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes(KEY))));
+        var f = new Fake(); var set = new Settings { Url = f.Url, Model = "deepseek-flash" }; set.SetKey(KEY); Is("Key 加密后能解开", set.GetKey() == KEY); Is("存的不是明文", !set.Lock.Contains(KEY) && !set.Lock.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes(KEY))));
         var c = new Client(set) { DeepSeek = u => true }; var says = new List<string>();
         f.Reply = (n, s) => { Fake.Sse(s, ": keep-alive", Fake.D("答案"), "{\"choices\":[{\"index\":0,\"delta\":{},\"server_tool_event\":{\"type\":\"call_started\",\"call\":{\"action\":{\"queries\":[\"今天的新闻\"]}}}}]}", Fake.D("是 **42**"), Fake.Searched, "[DONE]"); };
         var t = Q("这是什么？", 2); string e = Ask(c, t, true, says); string b = f.Bodies[0], h = f.Heads[0];
@@ -58,7 +65,7 @@ static class Test {
         f.Clear(); var t2 = Q("再说说"); e = Ask(c, new[] { t, t2 }, false); b = f.Bodies[0];
         Is("追问带着上文和图", e == "" && b.Contains("这是什么？") && b.Contains("data:image/png") && b.Contains("答案是 **42**")); Is("搜索记录原样带回", b.Contains("\"server_tool_calls\":[{\"id\":\"keep-me\"}]")); Is("关掉联网就不带搜索", !b.Contains("deepseek_web_search"));
         f.Clear(); Ask(c, new[] { Q("失败的那次"), Q("再问") }, false); Is("没回答的那轮不带空回答", !f.Bodies[0].Contains("\"assistant\""));
-        foreach (var x in new[] { "401 X|接口不认这个 Key（401）", "402 X|余额不够", "404 X|检查接口地址和模型名", "413 X|图太大", "429 X|等一会儿", "500 X|接口那边出错了", "302 X|接口出错了（302）" }) { var a = x.Split('|'); f.Reply = (n, s) => { Fake.Head(s, a[0], "application/json"); Fake.Raw(s, "{\"error\":{\"message\":\"bad " + KEY + " here\"}}"); }; e = Ask(c, Q("a")); Is("出错 " + a[0].Substring(0, 3) + " 说人话，不露 Key", e.Contains(a[1]) && !e.Contains(KEY) && e.Contains("***"), e); }
+        foreach (var x in new[] { "401 X|接口不认这个 Key（401）", "402 X|余额不够", "404 X|检查接口格式、地址和模型名", "413 X|图太大", "429 X|等一会儿", "500 X|接口那边出错了", "302 X|接口出错了（302）" }) { var a = x.Split('|'); f.Reply = (n, s) => { Fake.Head(s, a[0], "application/json"); Fake.Raw(s, "{\"error\":{\"message\":\"bad " + KEY + " here\"}}"); }; e = Ask(c, Q("a")); Is("出错 " + a[0].Substring(0, 3) + " 说人话，不露 Key", e.Contains(a[1]) && !e.Contains(KEY) && e.Contains("***"), e); }
         f.Clear(); f.Reply = (n, s) => { if (n == 1) { Fake.Head(s, "400 X", "application/json"); Fake.Raw(s, "{\"error\":{\"message\":\"no tools\"}}"); } else Fake.Sse(s, Fake.D("好"), Fake.End, "[DONE]"); };
         t = Q("a", 1); e = Ask(c, t); Is("不让搜索时改成直接问，并说明", e == "" && f.Bodies.Count == 2 && !f.Bodies[1].Contains("deepseek_web_search") && t.Note == "这次没能联网搜索。", e + t.Note);
         f.Clear(); f.Reply = (n, s) => { Fake.Head(s, "400 X", "application/json"); Fake.Raw(s, "nonsense"); }; e = Ask(c, Q("a", 1)); Is("看不了图的模型", f.Bodies.Count == 3 && e.Contains("可能看不了图"), e);
@@ -72,7 +79,32 @@ static class Test {
         f.Reply = (n, s) => { Fake.Sse(s, Fake.D("嗯")); Thread.Sleep(3000); }; c.Patience = 400; var w = Stopwatch.StartNew(); e = Ask(c, Q("a")); Is("一直没动静会放弃", e.Contains("太久没回应") && w.ElapsedMilliseconds < 2000, e + w.ElapsedMilliseconds); c.Patience = 90000;
         var k = new CancellationTokenSource(500); w.Restart(); t = Q("a"); e = Ask(c, t, true, null, k.Token); Is("能马上停下，已写的还在", e == "停了" && w.ElapsedMilliseconds < 1500 && t.Answer == "嗯", e + w.ElapsedMilliseconds);
         set.Url = "http://127.0.0.1:1"; Is("连不上", Ask(c, Q("a")).Contains("连不上接口"));
-        Is("地址：空的", Throws(() => Client.Address("")).Contains("还没填")); Is("地址：没加密的拒绝", Throws(() => Client.Address("http://example.com")).Contains("https")); Is("地址：乱写的", Throws(() => Client.Address("deepseek")).Contains("https")); Is("地址：补全", Client.Address("https://api.deepseek.com/").AbsoluteUri == "https://api.deepseek.com/chat/completions"); Is("地址：已经是全的", Client.Address("https://a.com/v1/chat/completions").AbsoluteUri == "https://a.com/v1/chat/completions");
+        Is("地址：空的", Throws(() => Client.Address("", false)).Contains("还没填")); Is("地址：没加密的拒绝", Throws(() => Client.Address("http://example.com", false)).Contains("https")); Is("地址：乱写的", Throws(() => Client.Address("deepseek", true)).Contains("https")); Is("地址：补全", Client.Address("https://api.deepseek.com/", false).AbsoluteUri == "https://api.deepseek.com/chat/completions"); Is("地址：已经是全的", Client.Address("https://a.com/v1/chat/completions", false).AbsoluteUri == "https://a.com/v1/chat/completions");
+    }
+
+    static void Anth() {
+        var f = new Fake(); var set = new Settings { Format = "anthropic", Url = f.Url, Model = "deepseek-flash" }; set.SetKey(KEY); var c = new Client(set); var says = new List<string>();
+        Action<int, Stream> full = (n, s) => Fake.Events(s, Fake.Hello, Fake.Ping, Fake.Start("thinking", ",\"thinking\":\"\",\"signature\":\"\""), Fake.Delta("thinking_delta", "\"thinking\":\"嗯\""), Fake.Delta("signature_delta", "\"signature\":\"SIG\""), Fake.Stop,
+            Fake.Start("text"), Fake.Text("我查一下。"), Fake.Stop, Fake.Start("server_tool_use", ",\"id\":\"st1\",\"name\":\"web_search\",\"input\":{}"), Fake.Delta("input_json_delta", "\"partial_json\":\"{\\\"query\\\":\""), Fake.Delta("input_json_delta", "\"partial_json\":\"\\\"今天的新闻\\\"}\""), Fake.Stop,
+            Fake.Start("web_search_tool_result", ",\"tool_use_id\":\"st1\",\"content\":[{\"type\":\"web_search_result\",\"url\":\"https://example.com/z\",\"title\":\"没引用的\",\"encrypted_content\":\"ENC\"}]"), Fake.Stop,
+            Fake.Start("text"), Fake.Text("答案"), Fake.Stop, Fake.Start("text"), Fake.Text("是 **42**"), Fake.Delta("citations_delta", "\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"https://example.com/a\",\"title\":\"第一篇\",\"encrypted_index\":\"IDX\"}"), Fake.Stop, Fake.Over("end_turn"));
+        f.Reply = full; var t = Q("这是什么？", 2); string e = Ask(c, t, true, says), b = f.Bodies[0], h = f.Heads[0];
+        Is("正常问答", e == "" && t.Answer == "我查一下。\n\n答案是 **42**", e + t.Answer); Is("地址对", h.StartsWith("POST /v1/messages ")); Is("Key 放对地方", h.Contains("x-api-key: " + KEY) && !h.Contains("Authorization") && !b.Contains(KEY)); Is("带版本号", h.Contains("anthropic-version: 2023-06-01"));
+        Is("必填的都有", b.Contains("\"max_tokens\":16000") && b.Contains("\"system\":\"") && !b.Contains("\"role\":\"system\"") && !b.Contains("stream_options") && !b.Contains("\"thinking\"")); Is("图片格式对", b.Split(new[] { "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"AAAA\"}}" }, 0).Length == 3); Is("开了搜索", b.Contains("\"type\":\"web_search_20250305\",\"name\":\"web_search\""));
+        Is("显示在查什么", says.Contains("正在上网查：今天的新闻"), string.Join("|", says)); Is("只列引用的网页", t.Sources.Count == 1 && t.Sources[0].Url == "https://example.com/a"); Is("用量算上缓存", t.In == 3000 && t.Hit == 1000 && t.Out == 500, t.In + " " + t.Hit + " " + t.Out); Is("不认识的服务商只报用量", c.Cost(t) == "用了 3,500 个 token", c.Cost(t));
+        f.Clear(); e = Ask(c, new[] { t, Q("再说说") }); b = f.Bodies[0]; Is("追问原样带回搜索和思考", e == "" && b.Contains("\"signature\":\"SIG\"") && b.Contains("\"input\":{\"query\":\"今天的新闻\"}") && b.Contains("ENC") && b.Contains("IDX") && b.Contains("\"thinking\":\"嗯\"") && !b.Contains("\"json\""), b);
+        f.Clear(); f.Reply = (n, s) => { if (n == 1) { Fake.Head(s, "400 X", "application/json"); Fake.Raw(s, "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"no tools\"}}"); } else Fake.Events(s, Fake.Start("text"), Fake.Text("好"), Fake.Stop, Fake.Over("end_turn")); };
+        var t2 = Q("再问"); e = Ask(c, new[] { t, t2 }); b = f.Bodies[1]; Is("不让搜索时改成直接问", e == "" && t2.Note == "这次没能联网搜索。" && !b.Contains("web_search") && !b.Contains("ENC") && b.Contains("答案是 **42**"), e + t2.Note);
+        f.Clear(); f.Reply = (n, s) => { if (n == 1) Fake.Events(s, Fake.Start("text"), Fake.Text("先查"), Fake.Stop, Fake.Start("server_tool_use", ",\"id\":\"st2\",\"name\":\"web_search\",\"input\":{}"), Fake.Stop, Fake.Over("pause_turn")); else Fake.Events(s, Fake.Start("text"), Fake.Text("查完了"), Fake.Stop, Fake.Over("end_turn")); };
+        t = Q("a"); e = Ask(c, t); Is("搜得久会接着做完", e == "" && f.Bodies.Count == 2 && f.Bodies[1].Contains("st2") && t.Answer == "先查\n\n查完了" && t.Blocks.Count == 3 && t.Note == "", e + t.Answer);
+        f.Reply = (n, s) => Fake.Events(s, Fake.Start("text"), Fake.Text("写到一半")); t = Q("a"); e = Ask(c, t); Is("断线留下已写的，追问只带文字", e == "" && t.Note.Contains("断线") && t.Blocks == null, e + t.Note);
+        f.Reply = (n, s) => Fake.Events(s, Fake.Start("text"), Fake.Text("长"), Fake.Stop, Fake.Over("max_tokens")); t = Q("a"); Ask(c, t); Is("太长没写完", t.Note.Contains("继续") && t.Blocks == null);
+        f.Reply = (n, s) => Fake.Events(s, Fake.Over("refusal")); Is("不肯回答", Ask(c, Q("a")).Contains("没让它回答")); f.Reply = (n, s) => Fake.Events(s, Fake.Start("text"), "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"busy " + KEY + "\"}}"); e = Ask(c, Q("a")); Is("中途报错，不露 Key", e.Contains("中途出错") && e.Contains("busy") && !e.Contains(KEY), e);
+        f.Reply = (n, s) => { Fake.Head(s, "401 X", "application/json"); Fake.Raw(s, "{\"error\":{\"message\":\"" + KEY + "\"}}"); }; e = Ask(c, Q("a")); Is("Key 不对", e.Contains("不认这个 Key") && !e.Contains(KEY), e);
+        f.Clear(); f.Reply = (n, s) => { Fake.Head(s, "400 X", "application/json"); Fake.Raw(s, "{}"); }; e = Ask(c, Q("a", 1)); Is("看不了图的模型", e.Contains("可能看不了图") && f.Bodies.Count == 3 && f.Bodies[2].Contains("\"max_tokens\":4096"), e + f.Bodies.Count);
+        f.Reply = (n, s) => { Fake.Head(s, "200 OK", "application/json"); Fake.Raw(s, "{\"type\":\"message\",\"content\":[{\"type\":\"text\",\"text\":\"一次给完\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}"); }; t = Q("a"); e = Ask(c, t); Is("一次给完的也行", e == "" && t.Answer == "一次给完" && t.In == 10, e);
+        f.Clear(); f.Reply = full; var own = new Client(set) { DeepSeek = u => true }; t = Q("a"); Ask(own, t); Is("DeepSeek：关长思考，按它的价算钱", f.Bodies[0].Contains("\"thinking\":{\"type\":\"disabled\"}") && own.Cost(t).StartsWith("本次约 $"), own.Cost(t));
+        Func<string, string> at = u => Client.Address(u, true).AbsoluteUri; Is("地址补全", at("https://api.deepseek.com/anthropic") == "https://api.deepseek.com/anthropic/v1/messages" && at("https://a.com/v1/") == "https://a.com/v1/messages" && at("https://a.com/v1/messages") == "https://a.com/v1/messages");
     }
 
     static List<PointF> Ring(float x, float y, float rx, float ry) { return Enumerable.Range(0, 40).Select(i => new PointF(x + rx * (float)Math.Cos(i * .155), y + ry * (float)Math.Sin(i * .155))).ToList(); }
@@ -96,7 +128,7 @@ static class Test {
     static void Pen(AskView v, IList<PointF> s, double k) { v.Down(new System.Windows.Point(s[0].X / k, s[0].Y / k)); foreach (var p in s.Skip(1)) v.Drag(new System.Windows.Point(p.X / k, p.Y / k)); v.Up(); }
 
     static void Ui(Bitmap shot) {
-        var set = new Settings(); double k = shot.Width / 1280.0; string sent = null; bool left = false; var v = new AskView(shot, k, set); v.Send += q => sent = q; v.Cancel += () => left = true;
+        var set = new Settings { Url = "https://api.deepseek.com" }; double k = shot.Width / 1280.0; string sent = null; bool left = false; var v = new AskView(shot, k, set); v.Send += q => sent = q; v.Cancel += () => left = true;
         Is("没圈：不显示小图和“只发圈里的”", v.Thumbs.Visibility == Visibility.Collapsed && v.Only.Visibility == Visibility.Collapsed); Draw(v, v.Width, v.Height, "ask-plain");
         v.Go(null); Is("空的不发", sent == null); Pen(v, Line(10, 10, 12, 12), k); Is("点一下不留笔迹", v.Strokes.Count == 0);
         Pen(v, Ring(420 * (float)k, 250 * (float)k, 150 * (float)k, 40 * (float)k), k); Pen(v, Line(700 * (float)k, 200 * (float)k, 1000 * (float)k, 202 * (float)k), k); v.Input.Text = "这一段是什么意思？"; Is("圈了：两块小图，开关出来", v.Strokes.Count == 2 && v.Thumbs.Children.Count == 2 && v.Only.Visibility == Visibility.Visible, v.Thumbs.Children.Count); Draw(v, v.Width, v.Height, "ask-marked");
@@ -112,20 +144,23 @@ static class Test {
         Is("复制时去掉记号", Prose.Plain("## 标题\n**重点** 1*2*3") == "标题\n重点 1*2*3", Prose.Plain("## 标题\n**重点** 1*2*3"));
 
         var doc = new System.Windows.Documents.FlowDocument(); Prose.Fill(doc, "前面\n```\nx=1\n```\n后面", 14, null); string got = new System.Windows.Documents.TextRange(doc.ContentStart, doc.ContentEnd).Text; Is("代码前后的顺序不乱", got.IndexOf("前面") < got.IndexOf("x=1") && got.IndexOf("x=1") < got.IndexOf("后面"), got);
-        string file = Settings.Where = Path.Combine(dir, "settings-test.json"); File.Delete(file); var f = new Fake(); set = new Settings(); var c = new Client(set) { DeepSeek = u => true }; var d = new SetView(set) { Try = () => c.Try("data:image/png;base64,AAAA", "4827"), Hotkey = (m, vk) => vk != 0x79 };
-        Is("没 Key 不让存", d.Store() == "还没填 Key。", d.Store()); d.Enter("http://a.com", "m", "k"); Is("地址不对会说", d.Store().Contains("https")); d.Enter("https://api.deepseek.com", "deepseek-flash", KEY); Is("存下来", d.Store() == null && File.Exists(file)); Is("文件里没有明文 Key", !File.ReadAllText(file).Contains(KEY)); var back = Settings.Load(); Is("再打开还在", back.GetKey() == KEY && back.Model == "deepseek-flash" && back.Vk == 0x78);
-        d.Other.IsChecked = true; Is("换服务商时 Key 清空", d.KeyBox == ""); d.Deep.IsChecked = true; Is("换回来 Key 还在", d.KeyBox == KEY);
+        string file = Settings.Where = Path.Combine(dir, "settings-test.json"); File.Delete(file); var f = new Fake(); set = new Settings(); Is("什么都不预填", set.Url == "" && set.Model == "" && !set.Ready); var c = new Client(set) { DeepSeek = u => true }; var d = new SetView(set) { Try = () => c.Try("data:image/png;base64,AAAA", "4827"), Hotkey = (m, vk) => vk != 0x79 }; Draw(Sheet.Frame(d), 640, 580, "settings-empty"); Free(d);
+        Is("没地址不让存", d.Store() == "还没填接口地址。", d.Store()); d.Enter("https://a.com", "m", ""); Is("没 Key 不让存", d.Store() == "还没填 Key。", d.Store()); d.Enter("http://a.com", "m", "k"); Is("地址不对会说", d.Store().Contains("https")); d.Enter("https://api.deepseek.com", "deepseek-flash", KEY); Is("存下来", d.Store() == null && File.Exists(file)); Is("文件里没有明文 Key", !File.ReadAllText(file).Contains(KEY)); var back = Settings.Load(); Is("再打开还在", back.GetKey() == KEY && back.Model == "deepseek-flash" && back.Vk == 0x78);
+        Is("填好就能问", back.Ready && !back.Anthropic); d.Enter("https://b.com", "m2", KEY); Is("换了一家要重新填 Key", d.Store().Contains("重新填") && d.KeyBox == "" && set.Url == "https://api.deepseek.com"); d.Enter("https://b.com", "m2", KEY); Is("再填一次就收", d.Store() == null && set.Url == "https://b.com");
+        d.Anth.IsChecked = true; d.Enter("https://b.com/anthropic", "m2", KEY); Is("换格式不用重填 Key", d.Store() == null && Settings.Load().Anthropic && Settings.Load().Format == "anthropic"); d.Fill(); Is("再打开还是这个格式", d.Anth.IsChecked == true);
+        File.WriteAllText(file, "{\"Url\":\"https://api.deepseek.com\",\"Model\":\"deepseek-flash\",\"Lock\":\"\",\"Size\":2}"); back = Settings.Load(); Is("上一版预填的会清掉，别的设置还在", back.Url == "" && back.Model == "" && back.Size == 2 && !back.Anthropic); set.Format = "openai"; set.Url = "https://api.deepseek.com"; set.Model = "deepseek-flash"; d.Fill();
         d.Pressed(Key.F10, ModifierKeys.Control); Is("快捷键被占用会说，不改", d.KeySaid.Contains("占用") && set.Vk == 0x78); d.Pressed(Key.A, ModifierKeys.Shift); Is("太普通的键不收", d.KeySaid.Contains("要带上")); d.Pressed(Key.Q, ModifierKeys.Alt); Is("换快捷键", set.Mod == 1 && set.Vk == 0x51 && Settings.Load().Vk == 0x51 && SetView.KeyName(1, 0x51) == "Alt + Q"); set.Mod = 2; set.Vk = 0x78; d.Fill(); 
         f.Reply = (n, s) => Fake.Sse(s, Fake.D("4827"), Fake.End, "[DONE]"); set.Url = f.Url; string said = Task.Run(d.Try).Result; Is("测试：能看图能搜索", said == "连上了，能看图，能搜索", said); f.Reply = (n, s) => Fake.Sse(s, Fake.D("看不到"), Fake.End, "[DONE]"); string no = ""; try { Task.Run(d.Try).Wait(); } catch (AggregateException e) { no = e.InnerException.Message; } Is("测试：看不了图会说", no.Contains("可能看不了图"), no);
-        set.Url = new Settings().Url; d.Fill(); d.Tell(said, Look.Good); var fr = Sheet.Frame(d); Draw(fr, 640, 580, "settings"); File.Delete(file);
+        c.DeepSeek = u => false; set.Format = "anthropic"; f.Reply = (n, s) => Fake.Events(s, Fake.Start("text"), Fake.Text("4827"), Fake.Stop, Fake.Over("end_turn")); no = Task.Run(d.Try).Result; Is("测试：没试过的搜索不打包票", no.Contains("能看图") && no.Contains("实际问一次"), no);
+        set.Url = "https://api.deepseek.com/anthropic"; d.Fill(); d.Tell(said, Look.Good); var fr = Sheet.Frame(d); Draw(fr, 640, 580, "settings"); File.Delete(file);
     }
     static T Free<T>(T e) where T : FrameworkElement { var b = e.Parent as Border; if (b != null) b.Child = null; return e; }
 
     /// 整个程序走一遍。只在没有桌面的后台会话里跑，屏幕上看不到
     static void Whole(Bitmap shot) {
         if (Process.GetCurrentProcess().SessionId != 0) { log.WriteLine("跳过：这里有桌面，不弹窗"); return; }
-        Settings.Where = Path.Combine(dir, "settings-hub.json"); var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var f = new Fake(); var set = new Settings(); var hub = new Hub(set) { Grab = r => new Bitmap(shot, r.Size).Clone(new Rectangle(System.Drawing.Point.Empty, r.Size), System.Drawing.Imaging.PixelFormat.Format24bppRgb) }; hub.client.DeepSeek = u => true;
-        hub.Open(); Is("启动后打开设置", hub.deskWin.IsVisible); hub.Start(); Is("没 Key 时不截图，回到设置", hub.ask == null && hub.desk.Said.Contains("Key"), hub.desk.Said);
+        Settings.Where = Path.Combine(dir, "settings-hub.json"); var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var f = new Fake(); var set = new Settings { Model = "m" }; var hub = new Hub(set) { Grab = r => new Bitmap(shot, r.Size).Clone(new Rectangle(System.Drawing.Point.Empty, r.Size), System.Drawing.Imaging.PixelFormat.Format24bppRgb) }; hub.client.DeepSeek = u => true;
+        hub.Open(); Is("启动后打开设置", hub.deskWin.IsVisible); hub.Start(); Is("没 Key 时不截图，回到设置", hub.ask == null && hub.desk.Said.Contains("接口填好"), hub.desk.Said);
         set.SetKey(KEY); set.Url = f.Url; hub.Start(); Pump(200); Is("截图后进入提问", hub.ask != null && hub.ask.IsVisible && !hub.deskWin.IsVisible); hub.view.Quit(); Pump(100); Is("退出后什么都没发", hub.ask == null && f.Bodies.Count == 0);
         f.Reply = (n, s) => { Fake.Sse(s, Fake.D("第一")); Thread.Sleep(n == 1 ? 1500 : 0); Fake.Raw(s, "data: " + Fake.D("次" + n) + "\n\ndata: " + Fake.Searched + "\n\ndata: [DONE]\n\n"); };
         hub.Start(); Pump(100); hub.view.Go("总结"); Is("答案窗口出来", hub.answerWin.IsVisible && hub.ask == null); Is("第一个字先出来", Until(() => hub.answer.Last.Answer == "第一", 1400), hub.answer.Last.Answer); Is("还在回答", hub.answer.Busy);
@@ -140,7 +175,7 @@ static class Test {
 
     [STAThread] static int Main(string[] a) {
         dir = AppDomain.CurrentDomain.BaseDirectory; log = new StreamWriter(Path.Combine(dir, "result.txt"), false, new UTF8Encoding(false)); Native.SetProcessDPIAware(); SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        using (var raw = new Bitmap(Path.Combine(dir, "screen.png"))) using (var shot = raw.Clone(new Rectangle(0, 0, raw.Width, raw.Height), System.Drawing.Imaging.PixelFormat.Format24bppRgb)) { Part("接口", Api); Part("图片", () => Pics(shot)); Part("界面", () => Ui(shot)); Part("整个程序", () => Whole(shot)); }
+        using (var raw = new Bitmap(Path.Combine(dir, "screen.png"))) using (var shot = raw.Clone(new Rectangle(0, 0, raw.Width, raw.Height), System.Drawing.Imaging.PixelFormat.Format24bppRgb)) { Part("OpenAI 格式", Api); Part("Anthropic 格式", Anth); Part("图片", () => Pics(shot)); Part("界面", () => Ui(shot)); Part("整个程序", () => Whole(shot)); }
         log.WriteLine(bad == 0 ? "全部通过：" + all : "没通过：" + bad + " / " + all); log.Close(); return bad;
     }
 }
