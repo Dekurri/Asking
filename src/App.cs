@@ -96,7 +96,7 @@ class Hub {
         Action close = () => { ask = null; view = null; win.Close(); ShowPet(); if (before != IntPtr.Zero) Native.SetForegroundWindow(before); };
         view.Cancel += () => { close(); shot.Dispose(); if (had) answerWin.Show(); };
         view.Send += async q => {
-            webNow = mine.Web.IsChecked == true; thinkNow = mine.Deep.IsChecked == true; var box = mine.Box; var marks = mine.Strokes.ToList(); var crops = mine.Crops(); bool whole = mine.All.IsChecked == true; close(); Cut();
+            webNow = mine.Web.IsChecked == true; thinkNow = mine.Deep.IsChecked == true; var box = mine.Part; var marks = mine.Strokes.ToList(); var crops = mine.Crops(); bool whole = mine.All.IsChecked == true; close(); Cut();
             var t = new Turn { Question = q, Whole = whole, Marked = marks.Count > 0 }; talk.Clear(); talk.Add(t); var rec = now = new Record(); answer.Reset(); answer.Begin(t, crops); doing = whole || box != null ? "正在看…" : "正在想…"; answer.Working(true, doing);
             Place(r, box ?? System.Drawing.Rectangle.Empty); ShowAnswer(); t.Pictures = await Task.Run(() => { using (shot) { rec.Pictures = Pictures.Small(shot, box, marks); return Pictures.Build(shot, box, marks, whole); } }); if (talk.Count == 1 && talk[0] == t) Run();
         };

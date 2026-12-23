@@ -1,4 +1,4 @@
-// 截屏，以及把框选和圈画变成要发的图。截图只在内存里；存进历史的只有框住的小图。这里的坐标都是屏幕像素。
+// 截屏，以及把框选和圈画变成要发的图。截图只在内存里；存进历史的只有框住或圈住的小图。这里的坐标都是屏幕像素。
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -47,27 +47,32 @@ static class Marks {
     public static Rectangle Box(PointF a, PointF b, Size screen) {
         return Rectangle.Intersect(Rectangle.FromLTRB((int)Math.Min(a.X, b.X), (int)Math.Min(a.Y, b.Y), (int)Math.Ceiling(Math.Max(a.X, b.X)), (int)Math.Ceiling(Math.Max(a.Y, b.Y))), new Rectangle(Point.Empty, screen));
     }
+    /// 圈的线占的地方，周围留一点。没画、或者几乎占满屏幕，就不用单独放大了
+    public static Rectangle? Around(IList<IList<PointF>> all, Size screen) {
+        if (all.Count == 0) return null; var p = all.SelectMany(s => s).ToList(); float pad = 40 * Math.Max(1, screen.Height / 1080f);
+        var r = Box(new PointF(p.Min(q => q.X) - pad, p.Min(q => q.Y) - pad), new PointF(p.Max(q => q.X) + pad, p.Max(q => q.Y) + pad), screen); return (double)r.Width * r.Height > 0.6 * screen.Width * screen.Height ? (Rectangle?)null : r;
+    }
     public static bool Small(Rectangle r) { return r.Width < 8 || r.Height < 8; }
 }
 
 static class Pictures {
     const int Longest = 2560, Heavy = 3000000;
-    static void Ink(Graphics g, Bitmap shot, IEnumerable<IList<PointF>> marks, Rectangle? box) {
+    static void Ink(Graphics g, Bitmap shot, IEnumerable<IList<PointF>> marks) {
         using (var p = new Pen(Marks.Pen, Math.Max(3, shot.Height / 300f)) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round }) {
-            g.SmoothingMode = SmoothingMode.AntiAlias; foreach (var s in marks) if (s.Count > 1) g.DrawLines(p, s.ToArray()); if (box != null) g.DrawRectangle(p, box.Value); }
+            g.SmoothingMode = SmoothingMode.AntiAlias; foreach (var s in marks) if (s.Count > 1) g.DrawLines(p, s.ToArray()); }
     }
-    /// 框住的那一块，带着圈画的线
+    /// 截出一块，带着圈画的线
     public static Bitmap Crop(Bitmap shot, Rectangle box, IEnumerable<IList<PointF>> marks) {
-        var c = shot.Clone(box, PixelFormat.Format24bppRgb); using (var g = Graphics.FromImage(c)) { g.TranslateTransform(-box.X, -box.Y); Ink(g, shot, marks, null); } return c;
+        var c = shot.Clone(box, PixelFormat.Format24bppRgb); using (var g = Graphics.FromImage(c)) { g.TranslateTransform(-box.X, -box.Y); Ink(g, shot, marks); } return c;
     }
-    /// 要发的图，变成 data: 地址。whole：带上整个屏幕，上面标出框在哪；框了就再加一张框里的，小块放大。都没有就是空的
+    /// 要发的图，变成 data: 地址。whole：带上整个屏幕；box：再加这一块，小的放大。都没有就是空的
     public static List<string> Build(Bitmap shot, Rectangle? box, IList<IList<PointF>> marks, bool whole) {
         var o = new List<string>();
-        if (whole) using (var all = new Bitmap(shot)) { using (var g = Graphics.FromImage(all)) Ink(g, shot, marks, box); o.Add(Encode(all, Math.Min(1, (double)Longest / Math.Max(all.Width, all.Height)))); }
+        if (whole) using (var all = new Bitmap(shot)) { using (var g = Graphics.FromImage(all)) Ink(g, shot, marks); o.Add(Encode(all, Math.Min(1, (double)Longest / Math.Max(all.Width, all.Height)))); }
         if (box != null) using (var c = Crop(shot, box.Value, marks)) { int side = Math.Max(c.Width, c.Height); o.Add(Encode(c, side > Longest ? (double)Longest / side : Math.Max(1, Math.Min(2, 1300.0 / side)))); } // 放大后小字看得更清楚
         return o;
     }
-    /// 存进历史的小图：只有框住的部分，缩小
+    /// 存进历史的小图：只有框住或圈住的部分，缩小
     public static List<string> Small(Bitmap shot, Rectangle? box, IList<IList<PointF>> marks) {
         var o = new List<string>(); if (box != null) using (var c = Crop(shot, box.Value, marks)) o.Add(Encode(c, Math.Min(1, 640.0 / Math.Max(c.Width, c.Height)), 0)); return o;
     }

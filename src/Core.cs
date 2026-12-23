@@ -58,7 +58,7 @@ class Turn {
     public string Question = "";
     public List<string> Pictures = new List<string>(); // data: 地址，按发送顺序
     public bool Whole;                                 // 第一张是整个屏幕
-    public bool Marked, Lost, Think;                   // Marked：框里还圈了重点；Lost：从历史里找回来的，当时的图已经没有了；Think：回答时开着思考
+    public bool Marked, Lost, Think;                   // Marked：圈了重点；Lost：从历史里找回来的，当时的图已经没有了；Think：回答时开着思考
     public List<Source> Sources = new List<Source>();
     public object Calls;                               // OpenAI 格式：接口要求原样带回去的搜索记录
     public ArrayList Raw = new ArrayList(), Blocks;    // Anthropic 格式：正在收的内容块；完整答完后，追问时原样带回去的
@@ -120,8 +120,8 @@ class Client {
     static object Content(Turn t, bool anthropic) {
         if (t.Pictures.Count == 0) return t.Lost ? "（当时附了屏幕的图，现在已经看不到了，只剩下面的文字。）\n" + t.Question : t.Question;
         string ink = t.Marked ? "橙色的线是我随手画的，圈的是重点。" : ""; string tell = !t.Whole ? "图是我从屏幕上框选截下来的。" + ink
-            : t.Pictures.Count == 1 ? "图是我现在的整个屏幕。"
-            : "第 1 张图是我现在的整个屏幕，橙色方框是我框选的地方；第 2 张图是框里的内容，放大过。" + ink + "我问的多半是框里的内容。";
+            : t.Pictures.Count == 1 ? "图是我现在的整个屏幕。" + ink
+            : "第 1 张图是我现在的整个屏幕；第 2 张图是我圈的地方，放大过。" + ink + "我问的多半是圈的地方。";
         var parts = new List<object> { Map("type", "text", "text", "（" + tell + "）\n" + t.Question) };
         foreach (string p in t.Pictures) {
             int a = p.IndexOf(';'), b = p.IndexOf(','); // data:image/png;base64,……
