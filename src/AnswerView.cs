@@ -30,7 +30,7 @@ class AnswerView : Grid {
     readonly TextBlock status = Look.Text("", 12.5, Look.Mute), cost = Look.Text("", 12.5, Look.Mute);
     readonly Field field = new Field(14, 30, 100);
     readonly Settings set;
-    Button send, copy, snap;
+    Button send, copy, snap, fresh;
     string hint = Plain;
     public readonly Pick Pick;
     bool busy;
@@ -68,9 +68,8 @@ class AnswerView : Grid {
         var cross = Look.Button("Plain", "×", () => { if (Close != null) Close(); });
         cross.FontSize = 19;
         cross.ToolTip = "收起";
-        var fresh = Look.Button("Plain", "新问题", () => { if (New != null) New(); });
+        fresh = Look.Button("Plain", "新问题", () => { if (New != null) New(); });
         fresh.FontSize = 13;
-        fresh.ToolTip = "重新截一次屏幕再问";
         var old = Look.Button("Plain", "历史", () => { if (Old != null) Old(); });
         old.FontSize = 13;
         old.ToolTip = "以前问过的";
@@ -133,16 +132,16 @@ class AnswerView : Grid {
         if (Ask != null) Ask(d);
     }
 
-    /// 打开以前的对话
-    public void Load(IList<Turn> talk) {
+    /// 打开以前的对话。live：最后一句还在回答
+    public void Load(IList<Turn> talk, bool live = false) {
         Reset();
         foreach (var t in talk) {
-            Begin(t, t.Small.Select(Look.Open).Where(p => p != null));
-            Finish(null);
+            Begin(t, (t.Load == null ? t.Small : new List<string>()).Select(Look.Open).Where(p => p != null));
+            if (live && t == talk[talk.Count - 1]) Working(true, ""); else Finish(null);
         }
-        Say(talk.Any(t => t.Lost) ? Far : Plain);
+        Say(talk.Any(t => t.Lost) ? Far : talk.Any(t => t.Whole || t.Small.Count > 0) ? Near : Plain);
         scroll.UpdateLayout();
-        scroll.ScrollToTop();
+        if (live) scroll.ScrollToEnd(); else scroll.ScrollToTop();
     }
     public void Tell(string s) { cost.Text = s; }
     /// 接在花费后面：账户还剩多少
@@ -215,6 +214,7 @@ class AnswerView : Grid {
             : Look.Icon(Look.Up, 13);
         send.ToolTip = on ? "停下" : null;
         snap.IsEnabled = !on;
+        fresh.ToolTip = on ? "重新截一次屏幕再问，这个会在后台答完，存进历史" : "重新截一次屏幕再问";
         snap.ToolTip = on ? "等它写完再截" : "再截一张图，接着问";
         if (!on) cost.ToolTip = null;
         if (!on) cost.Text = Last == null ? "" : Cost(Last);

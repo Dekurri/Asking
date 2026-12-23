@@ -20,7 +20,7 @@ class Said {
         bool had = t.Pictures.Count > 0 || t.Lost;
         return new Said {
             Question = t.Question, Answer = t.Answer, Note = t.Note, By = t.By, From = t.From, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture,
-            Opened = t.Opened, Seen = had, Shown = had, Pictures = t.Small
+            Opened = t.Opened, Seen = had, Shown = had, Pictures = t.Load == null ? t.Small : new List<string>() // 图还在后台准备，先不碰
         };
     }
     public Turn Back(bool lost, List<string> small = null) {
@@ -38,6 +38,7 @@ class Record {
     public string Id = ""; public long When; // 最后一次问答的时间，UTC
     public List<string> Pictures = new List<string>(); // 第一问的小图，data: 地址
     public List<Said> Turns = new List<Said>();
+    [ScriptIgnore] public bool Busy; // 还在回答，没存下来
     [ScriptIgnore] public DateTime Local { get { return new DateTime(When, DateTimeKind.Utc).ToLocalTime(); } }
     /// 找回对话。当时的图没有存，要告诉模型看不到了
     public List<Turn> Talk() {
@@ -60,10 +61,12 @@ static class Past {
     static string At(string id) { return Path.Combine(Where, id + ".dat"); }
     static FileInfo[] Files() { var d = new DirectoryInfo(Where); return d.Exists ? d.GetFiles("*.dat") : new FileInfo[0]; }
 
+    /// 给一次新的对话起个文件名
+    public static string Name() { return DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6); }
     /// 存一次对话，追问后会再存一遍。存不了就返回 false
     public static bool Save(Record r) {
         try {
-            if (r.Id.Length == 0) r.Id = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            if (r.Id.Length == 0) r.Id = Name();
             Directory.CreateDirectory(Where); string to = At(r.Id), part = to + ".part";
             // 写完整了才换上
             File.WriteAllBytes(

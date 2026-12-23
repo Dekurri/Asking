@@ -45,7 +45,7 @@ class Fake {
 static class Test {
     static int bad, all; static StreamWriter log; const string KEY = "sk-test-0123456789"; static string dir;
     static void Is(string name, bool ok, object got = null) { all++; if (!ok) bad++; log.WriteLine((ok ? "ok   " : "FAIL ") + name + (ok || got == null ? "" : "   得到：" + got)); log.Flush(); }
-    static void Part(string name, Action a) { log.WriteLine("— " + name); try { a(); } catch (Exception e) { Is(name + " 没跑完", false, (e is AggregateException ? e.InnerException : e).ToString()); } }
+    static void Part(string name, Action a) { log.WriteLine("— " + name); var w = Stopwatch.StartNew(); try { a(); } catch (Exception e) { Is(name + " 没跑完", false, (e is AggregateException ? e.InnerException : e).ToString()); } log.WriteLine("     用时 " + w.ElapsedMilliseconds / 100 / 10.0 + " 秒"); }
     static Turn Q(string s, int pics = 0) { var t = new Turn { Question = s, Whole = true }; for (int i = 0; i < pics; i++) t.Pictures.Add("data:image/png;base64,AAAA"); return t; }
     static string Ask(Client c, Turn t, bool web = true, List<string> says = null, CancellationToken k = default(CancellationToken)) { return Ask(c, new[] { t }, web, says, k); }
     static string Ask(Client c, Turn[] t, bool web = true, List<string> says = null, CancellationToken k = default(CancellationToken)) {
@@ -172,7 +172,7 @@ static class Test {
 
         var v = new PastView(); Record open = null, gone = null; int wiped = 0, backs = 0; v.Open += x => open = x; v.Gone += x => { gone = x; if (x == null) wiped++; }; v.Back += () => backs++; Draw(new Border { Child = Sheet.Frame(v), Width = 544, Height = 684 }, 580, 700, "past-empty");
         var many = new List<Record> { r, new Record { When = now.Ticks, Turns = new List<Said> { new Said { Question = "这个报错怎么解决？一个特别特别特别特别特别特别特别特别特别特别特别特别长的问题", Answer = "答" } } }, new Record { When = now.AddDays(-20).Ticks, Pictures = small, Turns = new List<Said> { new Said { Question = "总结", Answer = "答" } } } };
-        v.Fill(many, true); Is("列出三条", v.Count == 3); Draw(new Border { Child = Sheet.Frame(Free(v)), Width = 544, Height = 684 }, 580, 700, "past"); Click(Under(v).OfType<Button>().First(b => b.Content is DockPanel)); Is("点一条就打开", open == r); open = null;
+        many[0].Busy = true; v.Fill(many, true); Is("还在回答的写明白", Texts(v).Any(x => x.StartsWith("正在回答…"))); Draw(new Border { Child = Sheet.Frame(Free(v)), Width = 544, Height = 684 }, 580, 700, "past-busy"); many[0].Busy = false; v.Fill(many, true); Is("列出三条", v.Count == 3 && !Texts(v).Any(x => x.StartsWith("正在回答…"))); Draw(new Border { Child = Sheet.Frame(Free(v)), Width = 544, Height = 684 }, 580, 700, "past"); Click(Under(v).OfType<Button>().First(b => b.Content is DockPanel)); Is("点一条就打开", open == r); open = null;
         var del = Under(v).OfType<Button>().Where(b => (b.Content as string) == "×").ElementAt(1); Click(del); Is("删之前先问一下", gone == null && (string)del.Content == "删掉？" && v.Count == 3, del.Content); Click(del); Is("再点才删", gone == r && v.Count == 2); Is("点删除不会把它打开", open == null);
         var clear = Key1(v, "全部清空"); Click(clear); Is("清空前先问一下", wiped == 0 && (string)clear.Content == "真的全部清空？"); clear.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent }); Is("移开就当没点过", (string)clear.Content == "全部清空"); Click(clear); Click(clear); Is("再点才清空", wiped == 1); Click(Key1(v, "‹ 返回")); Is("能返回", backs == 1);
         var a = new AnswerView(new Settings()); a.Load(r.Talk()); Is("旧对话打开了，说明看不到图", a.Last.Answer == "再答" && a.Hint.Contains("看不到当时的图") && !a.Busy); Draw(new Border { Child = Sheet.Frame(a), Width = 544, Height = 684 }, 580, 700, "past-open"); a.Reset(); var ask1 = Q("新的"); a.Begin(ask1, null); Is("新问题带了图：提示记得图", a.Hint.Contains("刚才那张图")); a.Reset(); a.Begin(new Turn { Question = "聊天" }, null); Is("单纯提问：提示里不提图", a.Hint == "接着问，我听着呢", a.Hint);
@@ -283,7 +283,7 @@ static class Test {
         var early = Q("停"); early.Clear(); mv.Begin(early, null); mv.Working(true, ""); early.Mull("想到一半"); mv.Refresh(); Click(mv.HeadButton); mv.Refresh(); Is("想的时候也能自己收起", mv.Flow == null && mv.Minds); early.Note = "停下了。"; mv.Finish(null); Is("没想完就停：不写时间", mv.Head == "思考过程　▸", mv.Head); mv.Wipe(); Is("再试一次时清掉旧的思考", !mv.Minds); set.ShowThought = false; early.Mull("又想"); mv.Refresh(); Is("设置里关了就不显示", !mv.Minds); set.ShowThought = true;
 
         var doc = new System.Windows.Documents.FlowDocument(); Prose.Fill(doc, "前面\n```\nx=1\n```\n后面", 14, null); string got = new System.Windows.Documents.TextRange(doc.ContentStart, doc.ContentEnd).Text; Is("代码前后的顺序不乱", got.IndexOf("前面") < got.IndexOf("x=1") && got.IndexOf("x=1") < got.IndexOf("后面"), got);
-        string file = Settings.Where = Path.Combine(dir, "settings-test.json"); File.Delete(file); var f = new Fake(); set = new Settings(); Is("什么都不预填", set.Now.Url == "" && set.Now.Model == "" && !set.Now.Ready); var c = new Client(set) { Who = u => "deepseek" }; var d = new SetView(set) { Hotkey = (m, vk) => vk != 0x79 }; Boot.Name = "Asking-test"; try { Boot.Set(false); d.Fill(); int told = 0; d.Pet += () => told++; Is("自己走动默认关", d.WalkBox.IsChecked == false && d.WalkBox.IsEnabled); d.WalkBox.IsChecked = true; Click2(d.WalkBox); Is("打开走动：存下来，马上生效", Settings.Load().Walk && told == 1); d.WalkBox.IsChecked = false; Click2(d.WalkBox); Is("开机启动默认关", d.BootBox.IsChecked == false && !Boot.On); d.BootBox.IsChecked = true; Click2(d.BootBox); Is("打开就记上，带安静参数", Boot.On && d.BootBox.IsChecked == true && ((string)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", "")).EndsWith("test.exe\" -quiet")); d.BootBox.IsChecked = false; Click2(d.BootBox); Is("关掉就删干净", !Boot.On && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", null) == null); } finally { Boot.Set(false); } Is("版本号", Boot.Version == "1.3.0", Boot.Version); Draw(Sheet.Frame(d), 640, 780, "settings-empty"); Free(d); Is("第一次打开：先选哪家", Word(d, "Gemini") != null && Word(d, "其他") != null && Word(d, "保存并测试") == null); Click(Word(d, "其他"));
+        string file = Settings.Where = Path.Combine(dir, "settings-test.json"); File.Delete(file); var f = new Fake(); set = new Settings(); Is("什么都不预填", set.Now.Url == "" && set.Now.Model == "" && !set.Now.Ready); var c = new Client(set) { Who = u => "deepseek" }; var d = new SetView(set) { Hotkey = (m, vk) => vk != 0x79 }; Boot.Name = "Asking-test"; try { Boot.Set(false); d.Fill(); int told = 0; d.Pet += () => told++; Is("自己走动默认关", d.WalkBox.IsChecked == false && d.WalkBox.IsEnabled); d.WalkBox.IsChecked = true; Click2(d.WalkBox); Is("打开走动：存下来，马上生效", Settings.Load().Walk && told == 1); d.WalkBox.IsChecked = false; Click2(d.WalkBox); Is("开机启动默认关", d.BootBox.IsChecked == false && !Boot.On); d.BootBox.IsChecked = true; Click2(d.BootBox); Is("打开就记上，带安静参数", Boot.On && d.BootBox.IsChecked == true && ((string)Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", "")).EndsWith("test.exe\" -quiet")); d.BootBox.IsChecked = false; Click2(d.BootBox); Is("关掉就删干净", !Boot.On && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "Asking-test", null) == null); } finally { Boot.Set(false); } Is("版本号", Boot.Version == "1.3.1", Boot.Version); Draw(Sheet.Frame(d), 640, 780, "settings-empty"); Free(d); Is("第一次打开：先选哪家", Word(d, "Gemini") != null && Word(d, "其他") != null && Word(d, "保存并测试") == null); Click(Word(d, "其他"));
         Is("没地址不让存", d.Shops.Store() == "还没填接口地址。", d.Shops.Store()); d.Shops.Enter("https://a.com", "m", ""); Is("没 Key 不让存", d.Shops.Store() == "还没填 Key。", d.Shops.Store()); d.Shops.Enter("http://a.com", "m", "k"); Is("地址不对会说", d.Shops.Store().Contains("https")); d.Shops.Enter("https://api.deepseek.com", "deepseek-flash", KEY); Is("存下来", d.Shops.Store() == null && File.Exists(file)); Is("文件里没有明文 Key", !File.ReadAllText(file).Contains(KEY)); var back = Settings.Load(); Is("再打开还在", back.Now.GetKey() == KEY && back.Now.Model == "deepseek-flash" && back.Vk == 0x78);
         Is("默认显示思考过程", back.ShowThought && d.ShowBox.IsChecked == true); d.ShowBox.IsChecked = false; Click2(d.ShowBox); Is("关掉显示会记住", !set.ShowThought && !Settings.Load().ShowThought); set.ShowThought = true;
         Is("默认人民币，能换成美元", back.Coin == "CNY" && d.Coin[0].IsChecked == true); d.Coin[1].IsChecked = true; Is("换了货币会记住", set.Coin == "USD" && Settings.Load().Coin == "USD"); d.Fill(); Is("再打开还是美元", d.Coin[1].IsChecked == true);
@@ -483,11 +483,11 @@ static class Test {
         hub.pet.Press(spot); hub.pet.Release(spot); Pump(100); hub.view.Go("总结"); hub.answerWin.Hide(); Is("还在回答", hub.answer.Busy || Until(() => hub.answer.Busy, 500)); Is("小人在想，再开始写", hub.pet.Life.Lively && Until(() => hub.pet.Life.Clip == "write", 1400), hub.pet.Life.Clip); hub.pet.Press(spot); hub.pet.Release(spot); Is("还在写又收起来了：点一下是叫回答案", hub.answerWin.IsVisible && hub.ask == null); Until(() => !hub.answer.Busy, 5000); Is("答完小人跳一下", Until(() => hub.pet.Life.Clip == "jump", 1500), hub.pet.Life.Clip); Past.Delete(null); f.Clear(); hub.Start(); Pump(100);
         Frame(hub.view, 200, 150, 500, 350, 1); Pen(hub.view, Ring(300, 250, 60, 40), 1); hub.view.Go(null); Is("答案窗口出来", hub.answerWin.IsVisible && hub.ask == null); Is("第一个字先出来", Until(() => hub.answer.Last.Answer == "第一", 1400), hub.answer.Last.Answer); Is("还在回答", hub.answer.Busy);
         hub.Start(); Pump(60); Is("再问时答案先收起", !hub.answerWin.IsVisible); hub.view.All.IsChecked = true; set.Now.Facts["m"] = new About { Mind = Mind.Of("deepseek", "m"), Level = "off" }; hub.view.Go("解释一下"); Is("新问题答完", Until(() => !hub.answer.Busy, 5000) && hub.answer.Last.Answer == "第一次2" && hub.answer.Last.Question == "解释一下", hub.answer.Last.Answer + hub.answer.Last.Note);
-        Pump(1700); Is("被打断的也留下已写的", Past.Load().Count == 2 && Past.Load()[1].Turns[0].Answer == "第一" && Past.Load()[1].Turns[0].Note == "停下了。" && Past.Load()[1].Pictures.Count == 1, Past.Load().Count); Is("旧回答没串进来", hub.answer.Last.Answer == "第一次2" && hub.answer.Last.Note == ""); Is("框里圈了重点会说明，只发一张", f.Bodies[0].Contains("圈的是重点") && f.Bodies[0].Split(new[] { "data:image/" }, 0).Length == 2 && !f.Bodies[0].Contains("整个屏幕，")); Is("新问题不带旧的", !f.Bodies[1].Contains("圈的是重点") && f.Bodies[1].Contains("图是我现在的整个屏幕")); Is("思考程度按这个模型记着的来", f.Bodies[0].Contains("\"type\":\"enabled\"") && f.Bodies[1].Contains("\"type\":\"disabled\"")); set.Now.Facts.Clear();
+        Is("问了新的，旧的在后台答完，存进历史", Until(() => Past.Load().Count == 2, 5000) && Past.Load()[0].Turns[0].Answer == "第一次1" && Past.Load()[0].Turns[0].Note == "" && Past.Load()[0].Pictures.Count == 1, Past.Load().Count); Is("旧回答没串进来", hub.answer.Last.Answer == "第一次2" && hub.answer.Last.Note == ""); Is("框里圈了重点会说明，只发一张", f.Bodies[0].Contains("圈的是重点") && f.Bodies[0].Split(new[] { "data:image/" }, 0).Length == 2 && !f.Bodies[0].Contains("整个屏幕，")); Is("新问题不带旧的", !f.Bodies[1].Contains("圈的是重点") && f.Bodies[1].Contains("图是我现在的整个屏幕")); Is("思考程度按这个模型记着的来", f.Bodies[0].Contains("\"type\":\"enabled\"") && f.Bodies[1].Contains("\"type\":\"disabled\"")); set.Now.Facts.Clear();
         hub.answer.Input.Text = "接着说"; hub.answer.Go(); Is("追问", Until(() => !hub.answer.Busy, 5000) && hub.answer.Last.Answer == "第一次3" && f.Bodies[2].Contains("解释一下") && f.Bodies[2].Contains("data:image/")); 
         hub.pet.Press(spot); hub.pet.Release(spot); Pump(60); Is("有答案时点一下是问新的，答案先收起", !hub.answerWin.IsVisible && hub.ask != null); Click(Key1(hub.view, "×")); Pump(60); Is("退出后答案还在", hub.answerWin.IsVisible && hub.answer.Last.Question == "接着说");
         var kept = Past.Load(); Is("追问存进同一条，没框就没有图", kept.Count == 2 && kept[0].Turns.Count == 2 && kept[0].Turns[1].Question == "接着说" && kept[0].Pictures.Count == 0);
-        hub.ShowPast(); Is("历史列出来", Until(() => hub.past.Count == 2, 3000) && hub.past.IsVisible && !hub.answer.IsVisible); Click(Under(hub.past).OfType<Button>().Where(b => b.Content is DockPanel).ElementAt(1)); Is("打开旧的一条", hub.answer.IsVisible && hub.answer.Last.Question == "解释一下" && hub.answer.Last.Answer == "第一");
+        hub.ShowPast(); Is("历史列出来", Until(() => hub.past.Count == 2, 3000) && hub.past.IsVisible && !hub.answer.IsVisible); Click(Under(hub.past).OfType<Button>().Where(b => b.Content is DockPanel).ElementAt(1)); Is("打开旧的一条", hub.answer.IsVisible && hub.answer.Last.Question == "解释一下" && hub.answer.Last.Answer == "第一次1");
         f.Clear(); hub.answer.Input.Text = "旧的接着问"; hub.answer.Go(); Is("旧的能接着问，只带文字", Until(() => !hub.answer.Busy, 5000) && f.Bodies[0].Contains("现在已经看不到了") && f.Bodies[0].Contains("旧的接着问") && !f.Bodies[0].Contains("data:image")); kept = Past.Load(); Is("接着问的存回原来那条，图还在", kept.Count == 2 && kept[0].Turns.Count == 2 && kept[0].Turns[0].Question == "解释一下" && kept[0].Pictures.Count == 1);
         hub.ShowPast(); Until(() => hub.past.Count == 2, 3000); var bin = Under(hub.past).OfType<Button>().Where(b => (b.Content as string) == "×" && b.ToolTip as string == "删掉这一条").First(); Click(bin); Click(bin); Is("删掉正开着的那条：答案也清掉", Until(() => hub.past.Count == 1, 3000) && Past.Load().Count == 1 && hub.answer.Last == null, hub.past.Count + " " + Past.Load().Count + " " + (hub.answer.Last == null ? "空" : hub.answer.Last.Question) + " " + bin.Content);
         hub.Start(); Pump(60); hub.view.Go("总结"); Until(() => !hub.answer.Busy, 5000); Is("新问题回到答案页", hub.answer.IsVisible && !hub.past.IsVisible && Past.Load().Count == 2); hub.ShowPast(); Until(() => hub.past.Count == 2, 3000); var all0 = Key1(hub.past, "全部清空"); Click(all0); Click(all0); Is("全部清空后什么都不剩", Until(() => hub.past.Count == 0, 3000) && Directory.GetFiles(Past.Where).Length == 0);
@@ -514,11 +514,142 @@ static class Test {
         Sheet.Leaving = true; hub.Shut(); File.Delete(Settings.Where); Directory.Delete(Past.Where, true);
     }
 
+    static List<string> Texts(DependencyObject d) { return Under(d).OfType<TextBlock>().Select(t => t.Text).ToList(); }
+    static List<Button> Cards(Hub hub) { return Under(hub.past).OfType<Button>().Where(b => b.Content is DockPanel).ToList(); }
+
+    /// 回答到一半：点小人只收起或叫回答案；去问新的，旧的在后台答完。每一问分两截回答，什么时候给由测试定
+    static void Behind(Bitmap shot) {
+        if (Process.GetCurrentProcess().SessionId != 0) { log.WriteLine("跳过：这里有桌面，不弹窗"); return; }
+        Settings.Where = Path.Combine(dir, "settings-behind.json");
+        Past.Where = Path.Combine(dir, "history-behind");
+        if (Directory.Exists(Past.Where)) Directory.Delete(Past.Where, true);
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var f = new Fake { PurseCode = "500 X" };
+        const string Names = "甲乙丙丁戊己庚";
+        var one = Names.ToDictionary(c => c, c => new ManualResetEvent(false));
+        var two = Names.ToDictionary(c => c, c => new ManualResetEvent(false));
+        f.Reply = (n, s) => {
+            string body;
+            lock (f) body = f.Bodies[n - 1];
+            char c = Names.OrderByDescending(x => body.LastIndexOf("问" + x)).First();
+            one[c].WaitOne(20000);
+            if (c == '丙') { Fake.Head(s, "500 X", "application/json"); Fake.Raw(s, "{}"); return; }
+            Fake.Sse(s, Fake.D(c + "一"));
+            two[c].WaitOne(20000);
+            Fake.Raw(s, "data: " + Fake.D("二") + "\n\ndata: " + Fake.End + "\n\ndata: [DONE]\n\n");
+        };
+        var set = new Settings { Now = { Model = "m" } };
+        set.Now.SetKey(KEY);
+        set.Now.Url = f.Url;
+        var hub = new Hub(set) {
+            Hot = (m, v) => true,
+            Grab = r => new Bitmap(shot, r.Size).Clone(new Rectangle(System.Drawing.Point.Empty, r.Size), System.Drawing.Imaging.PixelFormat.Format24bppRgb)
+        };
+        hub.pet.Away = () => 0;
+        hub.pet.Hour = () => 12;
+        hub.client.Purse = u => new Uri(new Uri(f.Url), "/user/balance");
+        var spot = new System.Windows.Point(0, 0);
+        Action tap = () => { hub.pet.Press(spot); hub.pet.Release(spot); Pump(60); };
+        Action<string> ask = q => { hub.Start(); Pump(60); hub.view.Go(q); Pump(60); };
+        Func<string, Said> find = q => Past.Load().SelectMany(r => r.Turns).FirstOrDefault(t => t.Question == q);
+        Func<int> busy = () => Texts(hub.past).Count(t => t.StartsWith("正在回答…"));
+        hub.Open(true);
+
+        ask("问甲");
+        tap();
+        Is("还在想：点一下只收起，不提问", hub.answer.Busy && !hub.answerWin.IsVisible && hub.ask == null);
+        tap();
+        Is("再点一下叫回来，还是那一问", hub.answerWin.IsVisible && hub.ask == null && hub.answer.Last.Question == "问甲" && f.Bodies.Count == 1);
+        hub.ShowPast();
+        Is("历史里看得到它正在回答", Until(() => hub.past.Count == 1 && busy() == 1, 3000), hub.past.Count);
+        tap();
+        Is("停在历史页时也是收起", !hub.answerWin.IsVisible && hub.ask == null);
+        tap();
+        Is("叫回来的是答案", hub.answer.IsVisible && !hub.past.IsVisible);
+
+        ask("问乙");
+        Is("还在想就去问新的：两个一起跑", Until(() => f.Bodies.Count == 2, 3000) && hub.answer.Last.Question == "问乙" && hub.answer.Busy);
+        hub.ShowPast();
+        Is("两个都在历史最上面，新的在前", Until(() => busy() == 2, 3000) && Texts(Cards(hub)[0]).Contains("问乙") && Past.Load().Count == 0, busy());
+        Click(Cards(hub)[1]);
+        Is("点开后台那个：接着看它回答", hub.answer.IsVisible && hub.answer.Busy && hub.answer.Last.Question == "问甲" && !hub.answer.Snap.IsEnabled);
+        one['甲'].Set();
+        Is("它写的字出来了，小人跟着写", Until(() => hub.answer.Last.Answer == "甲一", 3000) && Until(() => hub.pet.Life.Clip == "write", 3000), hub.pet.Life.Clip);
+        one['乙'].Set();
+        two['乙'].Set();
+        Is("换到后台的答完就存好", Until(() => find("问乙") != null, 5000) && find("问乙").Answer == "乙一二" && find("问乙").Note == "");
+        Is("窗口里的不受影响，也没串", hub.answer.Busy && hub.answer.Last.Question == "问甲" && hub.answer.Last.Answer == "甲一" && hub.pet.Life.Lively);
+
+        tap();
+        two['甲'].Set();
+        Is("收着的时候答完了", Until(() => !hub.answer.Busy, 5000) && !hub.answerWin.IsVisible && find("问甲").Answer == "甲一二");
+        tap();
+        Is("还没看过：点一下先给看", hub.answerWin.IsVisible && hub.ask == null && hub.answer.Last.Answer == "甲一二");
+        tap();
+        Is("看过了：点一下才是提问", hub.ask != null);
+        hub.view.Quit();
+        Pump(60);
+
+        hub.answer.Input.Text = "问庚";
+        hub.answer.Go();
+        hub.ShowPast();
+        Is("追问时，历史里那一条不会变成两条", Until(() => busy() == 1, 3000) && hub.past.Count == 2 && Texts(Cards(hub)[0]).Contains("问甲"), hub.past.Count);
+        ask("问丙");
+        one['庚'].Set();
+        two['庚'].Set();
+        Is("追问也在后台答完，存回原来那条", Until(() => find("问庚") != null, 5000) && find("问庚").Answer == "庚一二" && Past.Load().Count == 2 && Past.Load()[0].Turns.Count == 2);
+
+        ask("问丁");
+        one['丙'].Set();
+        Is("后台出错了：历史里留着，写明原因", Until(() => find("问丙") != null, 5000) && find("问丙").Note.StartsWith("没答上来：") && find("问丙").Answer == "", find("问丙") == null ? "没有" : find("问丙").Note);
+        Is("不打扰窗口里的", hub.answer.Busy && hub.answer.Last.Question == "问丁" && Word(hub.answer, "再试一次") == null);
+        hub.ShowPast();
+        Until(() => hub.past.Count == 4, 3000);
+        Click(Cards(hub)[1]);
+        Is("点开能看到原因", hub.answer.Last.Question == "问丙" && !hub.answer.Busy && Texts(hub.answer).Any(t => t.StartsWith("没答上来：")));
+        Draw2(hub, "behind-missed");
+        hub.ShowPast();
+        Until(() => hub.past.Count == 4, 3000);
+        var bin = Under(hub.past).OfType<Button>().First(b => b.ToolTip as string == "删掉这一条");
+        Click(bin);
+        Click(bin);
+        one['丁'].Set();
+        two['丁'].Set();
+        Pump(500);
+        Is("删掉正在回答的：不会答完又冒出来", find("问丁") == null && Past.Load().Count == 3, Past.Load().Count);
+
+        ask("问戊");
+        one['戊'].Set();
+        Until(() => hub.answer.Last.Answer == "戊一", 3000);
+        ask("问己");
+        hub.ShowPast();
+        Is("历史页开着", Until(() => busy() == 2, 3000), busy());
+        Sheet.Leaving = true;
+        hub.Shut();
+        Is("退出程序：后台写了一半的也留下", find("问戊") != null && find("问戊").Answer == "戊一" && find("问戊").Note == "停下了。" && find("问己") == null);
+        two['戊'].Set();
+        one['己'].Set();
+        two['己'].Set();
+        Pump(200);
+        File.Delete(Settings.Where);
+        Directory.Delete(Past.Where, true);
+    }
+    /// 把答案窗口里的样子画下来
+    static void Draw2(Hub hub, string name) {
+        var c = (FrameworkElement)hub.answerWin.Content;
+        c.UpdateLayout();
+        var t = new RenderTargetBitmap((int)(c.ActualWidth * 1.5), (int)(c.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
+        t.Render(c);
+        var e = new PngBitmapEncoder();
+        e.Frames.Add(BitmapFrame.Create(t));
+        using (var f = File.Create(Path.Combine(dir, name + ".png"))) e.Save(f);
+    }
+
     [STAThread] static int Main(string[] a) {
-        dir = AppDomain.CurrentDomain.BaseDirectory; string half = a.Length > 0 ? a[0] : ""; Process other = null; if (half == "") other = Process.Start(new ProcessStartInfo(typeof(Test).Assembly.Location, "2") { UseShellExecute = false }); /* “整个程序”另开一路，同时跑 */
+        dir = AppDomain.CurrentDomain.BaseDirectory; string half = a.Length > 0 ? a[0] : ""; var others = new Dictionary<string, Process>(); if (half == "") foreach (string x in new[] { "2", "3", "4", "5" }) others[x] = Process.Start(new ProcessStartInfo(typeof(Test).Assembly.Location, x) { UseShellExecute = false }); /* 分几路同时跑，互相不共用文件 */
         log = new StreamWriter(Path.Combine(dir, "result" + half + ".txt"), false, new UTF8Encoding(false)); Native.SetProcessDPIAware(); SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        using (var raw = new Bitmap(Path.Combine(dir, "screen.png"))) using (var shot = raw.Clone(new Rectangle(0, 0, raw.Width, raw.Height), System.Drawing.Imaging.PixelFormat.Format24bppRgb)) if (half == "2") Part("整个程序", () => Whole(shot)); else { Part("OpenAI 格式", Api); Part("Anthropic 格式", Anth); Part("余额", Purse); Part("图片", () => Pics(shot)); Part("历史", () => Store(shot)); Part("剧情", Tale); Part("小人", Figure); Part("界面", () => Ui(shot)); Part("贴图", () => Paste(shot)); Part("换模型", () => Swap(shot)); Part("三家的格式和模型列表", Kinds);}
-        if (half == "2") { log.WriteLine("=" + bad + "/" + all); log.Close(); return bad; } if (other != null) { other.WaitForExit(); string f2 = Path.Combine(dir, "result2.txt"); var rest = File.ReadAllLines(f2); File.Delete(f2); foreach (var x in rest) if (x.StartsWith("=")) { bad += int.Parse(x.Substring(1).Split('/')[0]); all += int.Parse(x.Split('/')[1]); } else log.WriteLine(x); if (!rest.Any(x => x.StartsWith("="))) Is("“整个程序”没跑完", false); }
+        using (var raw = new Bitmap(Path.Combine(dir, "screen.png"))) using (var shot = raw.Clone(new Rectangle(0, 0, raw.Width, raw.Height), System.Drawing.Imaging.PixelFormat.Format24bppRgb)) if (half == "2") Part("整个程序", () => Whole(shot)); else if (half == "3") Part("后台回答", () => Behind(shot)); else if (half == "4") { Part("界面", () => Ui(shot)); Part("贴图", () => Paste(shot)); } else if (half == "5") { Part("换模型", () => Swap(shot)); Part("三家的格式和模型列表", Kinds); } else { Part("OpenAI 格式", Api); Part("Anthropic 格式", Anth); Part("余额", Purse); Part("图片", () => Pics(shot)); Part("历史", () => Store(shot)); Part("剧情", Tale); Part("小人", Figure); }
+        if (half != "") { log.WriteLine("=" + bad + "/" + all); log.Close(); return bad; } foreach (var o in others) { o.Value.WaitForExit(); string f2 = Path.Combine(dir, "result" + o.Key + ".txt"); var rest = File.ReadAllLines(f2); File.Delete(f2); foreach (var x in rest) if (x.StartsWith("=")) { bad += int.Parse(x.Substring(1).Split('/')[0]); all += int.Parse(x.Split('/')[1]); } else log.WriteLine(x); if (!rest.Any(x => x.StartsWith("="))) Is("第 " + o.Key + " 路没跑完", false); }
         log.WriteLine(bad == 0 ? "全部通过：" + all : "没通过：" + bad + " / " + all); log.Close(); return bad;
     }
 }

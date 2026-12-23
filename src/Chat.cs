@@ -1,4 +1,4 @@
-// 一次对话：提问、追问、停下、重来，答完存进历史。
+// 对话：提问、追问、停下、重来，答完存进历史。换去问新的，旧的在后台答完。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -9,7 +9,7 @@ using System.Windows.Threading;
 
 /// 一次对话：说过的话、存成历史里的哪一条、是不是正在回答
 class Talk {
-    public const string Halted = "停下了。";
+    public const string Halted = "停下了。", Missed = "没答上来：", Cut = "没答完：";
     public readonly List<Turn> Turns;
     public readonly Record Kept;
     public bool Search;                 // 这次对话要不要联网
@@ -29,9 +29,12 @@ class Talk {
     }
     /// 不等它了
     public void Drop() { if (Busy) Job.Cancel(); Job = null; }
-    /// 存进历史。没有回答的不存。存不了就返回 false
+    /// 还在回答时，在历史列表里长什么样
+    public Record Card() { Kept.Keep(Turns.Select(Said.Of).ToList()); Kept.Busy = true; return Kept; }
+    /// 存进历史。没有回答的不存，除非是在后台出的错，不然就不声不响地没了。存不了就返回 false
     public bool Save() {
-        var said = Turns.Where(t => t.Answer.Length > 0).Select(Said.Of).ToList();
+        Kept.Busy = false;
+        var said = Turns.Where(t => t.Answer.Length > 0 || t.Note.StartsWith(Missed)).Select(Said.Of).ToList();
         if (said.Count == 0) return true;
         Kept.Keep(said);
         Kept.When = DateTime.UtcNow.Ticks;
@@ -46,7 +49,9 @@ class Chat {
     readonly AnswerView answer;
     readonly Story figure;
     readonly DispatcherTimer paint = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
-    Talk now; // 正在聊的这次；null 就是还没有
+    readonly List<Talk> live = new List<Talk>(); // 正在回答的，窗口里的和后台的都算
+    Talk now;                                    // 窗口里的这次；null 就是还没有
+    public event Action<bool> Ended;             // 有一个答完了、停下了或者出错了。true：窗口里的这次
 
     public Chat(Settings s, Client c, AnswerView a, Story figure) {
         set = s;
@@ -77,8 +82,7 @@ class Chat {
     /// 问一句。more：接着现在这次聊；不然就是新的一次
     public void Put(Draft d, bool more) {
         if (!more || now == null) {
-            Cut();
-            now = new Talk(new Record(), set.Search);
+            now = new Talk(new Record { Id = Past.Name() }, set.Search);
             answer.Reset();
         }
         now.Search = d.Search ?? now.Search;
@@ -116,6 +120,7 @@ class Chat {
         t.By = t.Shop.Model;
         t.Level = t.Shop.Level(t.By);
         var mine = talk.Begin(t.Load != null || t.Pictures.Count > 0 ? "正在看…" : "正在想…");
+        if (!live.Contains(talk)) live.Add(talk);
         answer.Working(true, talk.Doing);
         figure.Do(Doing.Think);
         paint.Start();
@@ -132,33 +137,41 @@ class Chat {
         if (t.Refused != null) { t.Shop.Refuse(t.By, t.Refused); set.Save(); answer.Pick.Refresh(); } // 接口说没有这一档，以后不列了
         if (talk.Job != mine) return;
         talk.Job = null;
-        paint.Stop();
-        answer.Finish(error, theirs);
-        figure.End(error != null ? false : t.Note == Talk.Halted ? (bool?)null : true);
+        live.Remove(talk);
+        bool front = talk == now;
+        if (front) {
+            paint.Stop();
+            answer.Finish(error, theirs);
+            figure.End(error != null ? false : t.Note == Talk.Halted ? (bool?)null : true);
+        } else if (error != null) t.Note = (t.Answer.Length > 0 ? Talk.Cut : Talk.Missed) + error; // 没有窗口可写，写进历史里
         Keep(talk);
-        if (error == null) Purse(t);
+        if (front && error == null) Purse(t);
+        if (Ended != null) Ended(front);
     }
-    /// 还在回答时要换别的：停下，已经写出来的留进历史
-    public void Cut() {
-        figure.End(null);
-        if (!Busy) return;
+    /// 程序要退出了：还在回答的都停下，已经写出来的留进历史
+    public void Shut() {
         paint.Stop();
-        now.Drop();
-        now.Last.Note = Talk.Halted;
-        Keep(now);
+        figure.End(null);
+        foreach (var t in live) { t.Drop(); t.Last.Note = Talk.Halted; Keep(t); }
+        live.Clear();
     }
     void Keep(Talk t) { if (!t.Save()) answer.Tell("历史没存上，看看程序所在的文件夹能不能写"); }
-    /// 打开以前的对话。正好是现在这次，就什么都不用做
+    /// 历史列表：正在回答的排在最前面
+    public List<Record> With(List<Record> saved) {
+        var busy = live.AsEnumerable().Reverse().Select(t => t.Card()).ToList();
+        return busy.Concat(saved.Where(r => busy.All(b => b.Id != r.Id))).ToList();
+    }
+    /// 打开以前的对话，还在后台回答的也行。正好是现在这次，就什么都不用做
     public void Reopen(Record r) {
         if (now != null && now.Kept.Id == r.Id) return;
-        Cut();
-        now = new Talk(r, set.Search);
-        answer.Load(now.Turns);
+        now = live.FirstOrDefault(t => t.Kept.Id == r.Id) ?? new Talk(r, set.Search);
+        answer.Load(now.Turns, Busy);
+        if (Busy) { Paint(); paint.Start(); } else { paint.Stop(); figure.End(null); }
     }
-    /// 历史删掉了（null 是全部）。正好是现在这次，就把它也清掉，不然接着问又会存回来。返回是不是
+    /// 历史删掉了（null 是全部）。还在回答的就不等了；正好是现在这次，就把它也清掉，不然又会存回来。返回是不是
     public bool Forget(Record r) {
+        foreach (var t in live.Where(t => r == null || t.Kept.Id == r.Id).ToList()) { t.Drop(); live.Remove(t); }
         if (now == null || r != null && r.Id != now.Kept.Id) return false;
-        now.Drop();
         now = null;
         paint.Stop();
         figure.End(null);

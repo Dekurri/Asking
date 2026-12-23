@@ -76,7 +76,7 @@ class PastView : Grid {
             var q = Look.Text(Regex.Replace(r.Turns[0].Question, @"\s+", " "), 14, Look.Ink);
             q.TextWrapping = TextWrapping.NoWrap;
             q.TextTrimming = TextTrimming.CharacterEllipsis;
-            var when = Look.Text(Past.Day(r.Local, DateTime.Now) + (r.Turns.Count > 1 ? "　问了 " + r.Turns.Count + " 次" : ""), 12, Look.Mute);
+            var when = Look.Text((r.Busy ? "正在回答…" : Past.Day(r.Local, DateTime.Now)) + (r.Turns.Count > 1 ? "　问了 " + r.Turns.Count + " 次" : ""), 12, Look.Mute);
             when.Margin = new Thickness(0, 4, 0, 0);
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             words.Children.Add(q);

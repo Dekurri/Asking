@@ -7,7 +7,7 @@ using System.Windows.Media;
 
 [assembly: System.Reflection.AssemblyTitle("Asking")]
 [assembly: System.Reflection.AssemblyProduct("Asking")]
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.1.0")]
 
 /// 开机自动启动：当前 Windows 账号的“启动”记录，默认没有。程序挪了地方就算没开
 static class Boot {
@@ -39,6 +39,7 @@ static class Program {
         Native.SetProcessDPIAware();
         using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) if (g.DpiX <= 96) Look.Mode = TextFormattingMode.Display;
         System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; // TLS 1.2
+        System.Net.ServicePointManager.DefaultConnectionLimit = 20; // 默认同一家只能同时连两条，后台还有在答的就会堵住
         bool first, made;
         using (var one = new Mutex(true, "Local\\Asking", out first))
         using (var knock = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\AskingKnock", out made)) {

@@ -101,6 +101,7 @@ class Story {
     /// 被点了一下。连着点又不问问题，也会害羞
     public void Poke() {
         touched = now;
+        if (doing != Doing.Rest) return; // 在忙的时候点，是收起或叫回答案
         pokes.RemoveAll(t => now - t > 20000);
         pokes.Add(now);
         if (pokes.Count > 2) { pokes.Clear(); shy = true; }

@@ -30,6 +30,8 @@ class Hub {
     readonly double scale;
     readonly Grid pages = new Grid();
     readonly HwndSource hook;
+    bool unseen;  // 答完时窗口收着，用户还没看到
+    int listing;  // 第几次读历史，只认最后一次
     public double Scale { get { return scale; } }
 
     public Hub(Settings s) {
@@ -52,6 +54,11 @@ class Hub {
         pet = tray.Pet;
         chat = new Chat(s, client, answer, pet.Life);
 
+        chat.Ended += front => {
+            if (front) unseen = !answer.IsVisible;
+            if (past.IsVisible) List();
+        };
+        answer.IsVisibleChanged += delegate { if (answer.IsVisible) unseen = false; };
         answer.New += Start;
         answer.More += More;
         answer.Pick.Use += Use;
@@ -91,7 +98,7 @@ class Hub {
     }
     public void Shut() {
         Native.UnregisterHotKey(hook.Handle, 1);
-        chat.Cut();
+        chat.Shut();
         tray.Dispose();
         hook.Dispose();
     }
@@ -113,8 +120,12 @@ class Hub {
         catch (System.Runtime.InteropServices.ExternalException) { }
     }
     void ShowPet() { tray.Show(ask != null || big != null); }
-    /// 点一下小人就提问。只有答案还在写、窗口又收起来了，才是把它叫回来，免得打断
-    void Tap() { if (answer.Busy && !answerWin.IsVisible) ShowAnswer(); else Start(); }
+    /// 点一下小人：还在回答，就只把答案收起来或叫回来；答完了还没看，先给看；没这些事才是提问
+    void Tap() {
+        if (chat.Busy && answerWin.IsVisible) answerWin.Hide();
+        else if (chat.Busy || unseen && chat.Any) ShowAnswer();
+        else Start();
+    }
 
     // ---- 换供应商和模型 ----
     /// 在哪里换都走这里，几个窗口一起变。正在写的答案不受影响，下一句才用新的
@@ -155,12 +166,16 @@ class Hub {
         past.Visibility = old ? Visibility.Visible : Visibility.Collapsed;
         answer.Visibility = old ? Visibility.Collapsed : Visibility.Visible;
     }
-    public async void ShowPast() {
+    public void ShowPast() {
         if (answerWin == null) Place(Forms.Screen.FromPoint(Forms.Cursor.Position).Bounds, System.Drawing.Rectangle.Empty);
         past.Fill(null, chat.Any);
         Raise(true);
+        List();
+    }
+    async void List() {
+        int mine = ++listing;
         var all = await Task.Run(() => Past.Load());
-        past.Fill(all, chat.Any);
+        if (mine == listing) past.Fill(chat.With(all), chat.Any);
     }
     void Forget(Record r) {
         bool mine = chat.Forget(r), ok = Past.Delete(r);
@@ -168,7 +183,7 @@ class Hub {
     }
 
     // ---- 提问 ----
-    /// 新的问题
+    /// 新的问题。还在回答的那个不停，在后台答完
     public void Start() { Shoot(false); }
     /// 再截一张图，接着现在这次聊
     public void More() { if (!answer.Busy) Shoot(true); }
