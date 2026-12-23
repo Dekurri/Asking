@@ -56,7 +56,7 @@ static class Marks {
 }
 
 static class Pictures {
-    const int Longest = 2560, Heavy = 3000000;
+    const int Longest = 2560, Heavy = 3000000, Clear = 1300, Lap = 60; // Clear：长边超过这么多，接口会再缩小，小字就糊了；Lap：相邻两块重叠多少
     static void Ink(Graphics g, Bitmap shot, IEnumerable<IList<PointF>> marks) {
         using (var p = new Pen(Marks.Pen, Math.Max(3, shot.Height / 300f)) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round }) {
             g.SmoothingMode = SmoothingMode.AntiAlias; foreach (var s in marks) if (s.Count > 1) g.DrawLines(p, s.ToArray()); }
@@ -65,11 +65,21 @@ static class Pictures {
     public static Bitmap Crop(Bitmap shot, Rectangle box, IEnumerable<IList<PointF>> marks) {
         var c = shot.Clone(box, PixelFormat.Format24bppRgb); using (var g = Graphics.FromImage(c)) { g.TranslateTransform(-box.X, -box.Y); Ink(g, shot, marks); } return c;
     }
-    /// 要发的图，变成 data: 地址。whole：带上整个屏幕；box：再加这一块，小的放大。都没有就是空的
+    /// 要发的图，变成 data: 地址。whole：带上整个屏幕；box：再加这一块，小的放大；没有 box 就把整屏切成几块清楚的。都没有就是空的
     public static List<string> Build(Bitmap shot, Rectangle? box, IList<IList<PointF>> marks, bool whole) {
-        var o = new List<string>();
-        if (whole) using (var all = new Bitmap(shot)) { using (var g = Graphics.FromImage(all)) Ink(g, shot, marks); o.Add(Encode(all, Math.Min(1, (double)Longest / Math.Max(all.Width, all.Height)))); }
-        if (box != null) using (var c = Crop(shot, box.Value, marks)) { int side = Math.Max(c.Width, c.Height); o.Add(Encode(c, side > Longest ? (double)Longest / side : Math.Max(1, Math.Min(2, 1300.0 / side)))); } // 放大后小字看得更清楚
+        var o = new List<string>(); var cut = whole && box == null ? Tiles(shot.Size) : new List<Rectangle>(); int most = cut.Count > 0 ? Clear : Longest;
+        if (whole) using (var all = new Bitmap(shot)) { using (var g = Graphics.FromImage(all)) Ink(g, shot, marks); o.Add(Encode(all, Math.Min(1, (double)most / Math.Max(all.Width, all.Height)))); }
+        foreach (var r in cut) using (var c = Crop(shot, r, marks)) o.Add(Encode(c, Grow(c, Clear, 2), Heavy / 3));
+        if (box != null) using (var c = Crop(shot, box.Value, marks)) { o.Add(Encode(c, Grow(c, Longest, 2))); } // 放大后小字看得更清楚
+        return o;
+    }
+    /// 小的放大到长边 1300，最多放大 up 倍；超过 most 才缩小
+    static double Grow(Bitmap c, int most, double up) { int side = Math.Max(c.Width, c.Height); return side > most ? (double)most / side : Math.Max(1, Math.Min(up, (double)Clear / side)); }
+    /// 把整屏切成最多 6 块，从左到右、从上到下，每块尽量小，好放大了看。屏幕本来就小就不切
+    public static List<Rectangle> Tiles(Size s) {
+        var o = new List<Rectangle>(); if (Math.Max(s.Width, s.Height) <= Clear) return o; int cols = 1, rows = 1; double best = double.MaxValue;
+        for (int n = 1; n <= 6; n++) for (int c = 1; c <= n; c++) if (n % c == 0) { double side = Math.Max((double)s.Width / c, (double)s.Height * c / n); if (side < best) { best = side; cols = c; rows = n / c; } }
+        for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++) o.Add(Rectangle.FromLTRB(Math.Max(0, s.Width * x / cols - Lap / 2), Math.Max(0, s.Height * y / rows - Lap / 2), Math.Min(s.Width, s.Width * (x + 1) / cols + Lap / 2), Math.Min(s.Height, s.Height * (y + 1) / rows + Lap / 2)));
         return o;
     }
     /// 存进历史的小图：只有框住或圈住的部分，缩小

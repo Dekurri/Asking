@@ -15,15 +15,29 @@ using Forms = System.Windows.Forms;
 using GdiBitmap = System.Drawing.Bitmap;
 using PointF = System.Drawing.PointF;
 
+[assembly: System.Reflection.AssemblyTitle("Asking")]
+[assembly: System.Reflection.AssemblyProduct("Asking")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+
+/// 开机自动启动：当前 Windows 账号的“启动”记录，默认没有。程序挪了地方就算没开
+static class Boot {
+    const string Place = @"Software\Microsoft\Windows\CurrentVersion\Run"; public static string Name = "Asking"; public const string Quiet = "-quiet";
+    static string Line { get { return "\"" + typeof(Boot).Assembly.Location + "\" " + Quiet; } }
+    public static bool On { get { try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Place)) return k != null && string.Equals(k.GetValue(Name) as string, Line, StringComparison.OrdinalIgnoreCase); } catch (Exception) { return false; } } }
+    /// 改不了（被管理员或安全软件拦下）就返回 false
+    public static bool Set(bool on) { try { using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Place)) if (on) k.SetValue(Name, Line); else k.DeleteValue(Name, false); } catch (Exception) { return false; } return On == on; }
+    public static string Version { get { return typeof(Boot).Assembly.GetName().Version.ToString(3); } }
+}
+
 class Hub {
-    readonly Settings set; public readonly Client client; public readonly AnswerView answer; public readonly SetView desk; public double Scale { get { return scale; } } public Sheet answerWin, deskWin; public Window ask; public AskView view; public Func<System.Drawing.Rectangle, GdiBitmap> Grab = Shot.Take;
+    readonly Settings set; public readonly Client client; public readonly AnswerView answer; public readonly SetView desk; public double Scale { get { return scale; } } public Sheet answerWin, deskWin; public Window ask; public AskView view; public Func<System.Drawing.Rectangle, GdiBitmap> Grab = Shot.Take; public Func<int, int, bool> Hot; // Hot：登记快捷键，自测时换掉
     public readonly PastView past = new PastView(); public readonly Pet pet; readonly Grid pages = new Grid(); readonly double scale; readonly Forms.ContextMenuStrip menu; Record now; IntPtr front;
     readonly List<Turn> talk = new List<Turn>(); CancellationTokenSource job; readonly DispatcherTimer paint = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
     readonly Forms.NotifyIcon tray = new Forms.NotifyIcon(); readonly HwndSource hook; bool webNow, thinkNow; volatile string doing = ""; readonly System.Diagnostics.Stopwatch since = new System.Diagnostics.Stopwatch();
 
     public Hub(Settings s) {
         set = s; using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0; client = new Client(s); answer = new AnswerView(s) { Cost = t => client.Cost(t), Open = Browse, Copied = t => { try { Forms.Clipboard.SetDataObject(t.Replace("\n", "\r\n"), true, 5, 60); } catch (System.Runtime.InteropServices.ExternalException) { } } };
-        desk = new SetView(s) { Hotkey = Register, Try = () => client.Try(Pictures.Number("4827"), "4827") };
+        Hot = Register; desk = new SetView(s) { Hotkey = (m, v) => Hot(m, v), Try = () => client.Try(Pictures.Number("4827"), "4827") };
         answer.Ask += q => { var t = new Turn { Question = q }; talk.Add(t); answer.Begin(t, null); Run(); };
         answer.Stop += () => { if (job != null) job.Cancel(); }; answer.New += Start; answer.Close += () => answerWin.Hide(); answer.Retry += () => { answer.Wipe(); Run(); };
         pages.Children.Add(answer); pages.Children.Add(past); Page(false); answer.Old += ShowPast; past.Back += () => Page(false); past.Close += () => answerWin.Hide(); past.Open += Reopen; past.Gone += Forget;
@@ -37,9 +51,10 @@ class Hub {
         menu.Opening += delegate { one.Text = "提问（" + SetView.KeyName(set.Mod, set.Vk) + "）"; last.Enabled = talk.Count > 0; figure.Checked = set.Pet; pet.CanTop = false; }; menu.Closed += delegate { pet.CanTop = true; }; pet.Menu += () => { front = Native.GetForegroundWindow(); Native.SetForegroundWindow(hook.Handle); menu.Show(Forms.Cursor.Position); }; // 先拿到焦点，点别处菜单才会自己收起
         tray.ContextMenuStrip = menu;
     }
-    public void Open() {
-        tray.Visible = true; bool ok = Register(set.Mod, set.Vk); ShowPet();
-        OpenDesk(); if (!ok) desk.Tell("快捷键 " + SetView.KeyName(set.Mod, set.Vk) + " 被别的软件占用了，在下面换一个。", Look.Bad);
+    /// 接口填好了就安静待着，看得到小人就够了；boot：开机自己启动的
+    public void Open(bool boot) {
+        tray.Visible = true; bool ok = Hot(set.Mod, set.Vk); ShowPet();
+        if (!ok || !set.Ready || !boot && !set.Pet) OpenDesk(); if (!ok) desk.Tell("快捷键 " + SetView.KeyName(set.Mod, set.Vk) + " 被别的软件占用了，在下面换一个。", Look.Bad);
     }
     public void Shut() { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= Moved; Native.UnregisterHotKey(hook.Handle, 1); Cut(); tray.Visible = false; tray.Dispose(); hook.Dispose(); }
     bool Register(int mod, int vk) {
@@ -98,7 +113,7 @@ class Hub {
         view.Send += async q => {
             webNow = mine.Web.IsChecked == true; thinkNow = mine.Deep.IsChecked == true; var box = mine.Part; var marks = mine.Strokes.ToList(); var crops = mine.Crops(); bool whole = mine.All.IsChecked == true; close(); Cut();
             var t = new Turn { Question = q, Whole = whole, Marked = marks.Count > 0 }; talk.Clear(); talk.Add(t); var rec = now = new Record(); answer.Reset(); answer.Begin(t, crops); doing = whole || box != null ? "正在看…" : "正在想…"; answer.Working(true, doing);
-            Place(r, box ?? System.Drawing.Rectangle.Empty); ShowAnswer(); t.Pictures = await Task.Run(() => { using (shot) { rec.Pictures = Pictures.Small(shot, box, marks); return Pictures.Build(shot, box, marks, whole); } }); if (talk.Count == 1 && talk[0] == t) Run();
+            Place(r, box ?? System.Drawing.Rectangle.Empty); ShowAnswer(); t.Tiled = whole && box == null; t.Pictures = await Task.Run(() => { using (shot) { rec.Pictures = Pictures.Small(shot, box, marks); return Pictures.Build(shot, box, marks, whole); } }); if (talk.Count == 1 && talk[0] == t) Run();
         };
         ask.Closing += (o, e) => { if (ask == win) { ask = null; view = null; ShowPet(); } }; // Alt+F4
         ask.Show(); ask.Activate(); Native.SetForegroundWindow(new WindowInteropHelper(ask).Handle); view.Input.Focus();
@@ -131,7 +146,7 @@ class Hub {
 }
 
 static class Program {
-    [STAThread] static void Main() {
+    [STAThread] static void Main(string[] a) {
         Native.SetProcessDPIAware(); using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) if (g.DpiX <= 96) Look.Mode = TextFormattingMode.Display;
         System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; // TLS 1.2
         bool first, made;
@@ -140,7 +155,7 @@ static class Program {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var hub = new Hub(Settings.Load());
             var wait = ThreadPool.RegisterWaitForSingleObject(knock, (o, late) => app.Dispatcher.BeginInvoke((Action)hub.OpenDesk), null, -1, false);
             app.DispatcherUnhandledException += (o, e) => { e.Handled = true; MessageBox.Show("出错了：" + e.Exception.Message, "Asking"); };
-            app.Exit += delegate { wait.Unregister(null); hub.Shut(); }; hub.Open(); app.Run();
+            app.Exit += delegate { wait.Unregister(null); hub.Shut(); }; hub.Open(a.Contains(Boot.Quiet)); app.Run();
         }
     }
 }
