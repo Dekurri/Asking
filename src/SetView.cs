@@ -12,21 +12,18 @@ using System.Windows.Media;
 /// 设置页的内容
 class SetView : StackPanel {
     readonly Settings set;
-    readonly TextBlock say, keySay;
-    readonly TextBox url, model, hot;
-    readonly PasswordBox key;
-    readonly RadioButton open, anth;
+    readonly TextBlock keySay;
+    readonly TextBox hot;
+    public readonly ShopView Shops;
     readonly RadioButton[] size = new RadioButton[3], coin = new RadioButton[2];
     readonly CheckBox web, only, think, show, pet, walk, boot;
     readonly TextBlock bootSay;
     readonly TextBlock thinkSay;
     bool filling;
-    string asked = "";
-    public Func<System.Threading.Tasks.Task<string>> Try;
     public Func<int, int, bool> Hotkey = (m, v) => true;
     public event Action Close, Quit, Pet;
 
-    static Grid Field(string name, UIElement e) {
+    public static Grid Field(string name, UIElement e) {
         var g = new Grid { Margin = new Thickness(0, 0, 0, 11), MinHeight = 34 };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
         g.ColumnDefinitions.Add(new ColumnDefinition());
@@ -38,16 +35,19 @@ class SetView : StackPanel {
         return g;
     }
     /// 空着的时候，框里显示一句提示
-    static Grid Hint(TextBox box, string s) {
+    public static Grid Hint(TextBox box, string s) {
         var g = new Grid();
         var t = Look.Text(s, 13.5, Look.B(0xFF9A9EA8));
         t.IsHitTestVisible = false;
         t.Margin = new Thickness(14, 0, 0, 0);
         box.TextChanged += delegate { t.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; };
-        g.Children.Add(box); g.Children.Add(t); return g;
+        t.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
+        g.Children.Add(box);
+        g.Children.Add(t);
+        return g;
     }
-    static TextBox Box() { return new TextBox { Style = Look.Get("Box"), FontSize = 14 }; }
-    static RadioButton Pick(string group, string s, Action f) {
+    public static TextBox Box() { return new TextBox { Style = Look.Get("Box"), FontSize = 14 }; }
+    public static RadioButton Pick(string group, string s, Action f) {
         var r = new RadioButton {
             Style = Look.Get("Pick"), GroupName = group, Content = s, FontSize = 13, Margin = new Thickness(0, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center
@@ -67,27 +67,13 @@ class SetView : StackPanel {
         var head = Look.Ends(Look.Row(title, ver), cross);
         head.Margin = new Thickness(10, 0, -10, 14);
         Children.Add(head);
-        url = Box();
-        model = Box();
-        key = new PasswordBox { Style = Look.Get("Box"), FontSize = 14 };
+        Shops = new ShopView(s);
+        Shops.Changed += Know;
+        Children.Add(Shops);
         hot = Box();
         hot.Width = 130;
         hot.IsReadOnly = true;
         hot.Cursor = Cursors.Hand;
-        open = Pick("format", "OpenAI 兼容", () => { }); anth = Pick("format", "Anthropic 兼容", () => { });
-        Children.Add(Field("接口格式", Look.Row(open, anth)));
-        Children.Add(Field("接口地址", Hint(url, "服务商给的 Base URL，https:// 开头")));
-        Children.Add(Field("Key", key));
-        Children.Add(Field("模型", Hint(model, "服务商写的模型名，要选能看图的")));
-        say = Look.Text("Key 会加密存在本机。", 13, Look.Mute);
-        say.Margin = new Thickness(12, 0, 0, 0);
-        Button test = null;
-        test = Look.Button("Dark", "保存并测试", async () => {
-            string bad = Store(); if (bad != null) { Tell(bad, Look.Bad); return; } test.IsEnabled = false; Tell("正在测试…", Look.Mute);
-            try { Tell(await Try(), Look.Good); } catch (UserError e) { Tell(e.Message, Look.Bad); } catch (Exception e) {
-                Tell("出错了：" + e.Message, Look.Bad);
-            } finally { test.IsEnabled = true; } });
-        var line = new DockPanel(); test.FontSize = 13; line.Children.Add(test); line.Children.Add(say); Children.Add(Field("", line));
         Children.Add(new Border { Height = 1, Background = Look.Line, Margin = new Thickness(10, 5, 0, 16) });
         keySay = Look.Text("点一下，再按新的组合键", 12.5, Look.Mute);
         keySay.Margin = new Thickness(12, 0, 0, 0);
@@ -144,13 +130,13 @@ class SetView : StackPanel {
         Children.Add(Look.Ends(foot, quit));
         Fill();
     }
-    public void Tell(string s, Brush c) { say.Text = s; say.Foreground = c; }
-    public string Said { get { return say.Text; } }
+    public void Tell(string s, Brush c) { Shops.Tell(s, c); }
+    public string Said { get { return Shops.Said; } }
+    /// 换了供应商或模型
+    public void Switched() { Shops.Refresh(); Know(); }
     public void Fill() {
         filling = true;
-        url.Text = set.Url;
-        model.Text = set.Model;
-        key.Password = set.GetKey();
+        Shops.Fill();
         hot.Text = KeyName(set.Mod, set.Vk);
         web.IsChecked = set.Search;
         only.IsChecked = set.Whole;
@@ -164,7 +150,7 @@ class SetView : StackPanel {
         Know();
         size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true;
         coin[set.Coin == "USD" ? 1 : 0].IsChecked = true;
-        anth.IsChecked = set.Anthropic; open.IsChecked = !set.Anthropic; filling = false;
+        filling = false;
     }
     const string BootSays = "登录 Windows 后自己打开，安静待在右下角";
     public CheckBox BootBox { get { return boot; } }
@@ -180,27 +166,6 @@ class SetView : StackPanel {
     public CheckBox ShowBox { get { return show; } }
     public RadioButton[] Coin { get { return coin; } }
     public string ThinkSaid { get { return thinkSay.Text; } }
-    /// 存下来，有问题就说哪里不对
-    public string Store() {
-        bool a = anth.IsChecked == true; Uri to; try { to = Client.Address(url.Text, a); } catch (UserError e) { return e.Message; }
-        if (model.Text.Trim().Length == 0) return "还没填模型名。"; if (key.Password.Trim().Length == 0 && !to.IsLoopback) return "还没填 Key。";
-        string old = ""; try { old = Client.Address(set.Url, set.Anthropic).Host; } catch (UserError) { }
-        // 不把这家的 Key 发给别家
-        if (old.Length > 0 && old != to.Host && asked != to.Host && key.Password.Length > 0 && key.Password == set.GetKey()) {
-            asked = to.Host;
-            key.Password = "";
-            return "接口换了一家，Key 要重新填。";
-        }
-        set.Format = a ? "anthropic" : "openai";
-        set.Url = url.Text.Trim();
-        set.Model = model.Text.Trim();
-        try { set.SetKey(key.Password.Trim()); } catch (Exception) { return "Key 加密失败，没有保存。"; }
-        Know(); return set.Save() ? null : "存不了设置，看看程序所在的文件夹能不能写。";
-    }
-    // 自测用
-    public void Enter(string u, string m, string k) { url.Text = u; model.Text = m; key.Password = k; }
-    public string KeyBox { get { return key.Password; } }
-    public RadioButton Anth { get { return anth; } }
     public void Pressed(Key k, ModifierKeys mod) {
         if (
             k == Key.LeftCtrl || k == Key.RightCtrl || k == Key.LeftAlt || k == Key.RightAlt || k == Key.LeftShift || k == Key.RightShift

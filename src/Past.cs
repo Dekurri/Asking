@@ -10,22 +10,22 @@ using System.Web.Script.Serialization;
 /// 存下来的一问一答
 class Said {
     // Seen：当时附了图（以前的记录都附了，只看第一问的）；Shown：后面几问的，以前没有，就当没附
-    public string Question = "", Answer = "", Note = "";
+    public string Question = "", Answer = "", Note = "", By = "", From = ""; // By、From：哪个模型答的、那家叫什么
     public List<string> Pictures = new List<string>(); // 这一问的小图。第一问的存在 Record 里，和以前一样
     public List<Source> Sources = new List<Source>();
     public List<string> Words = new List<string>();
     public int ByPicture, Opened;
     public bool Seen = true, Shown;
-    public static Said From(Turn t) {
+    public static Said Of(Turn t) {
         bool had = t.Pictures.Count > 0 || t.Lost;
         return new Said {
-            Question = t.Question, Answer = t.Answer, Note = t.Note, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture,
+            Question = t.Question, Answer = t.Answer, Note = t.Note, By = t.By, From = t.From, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture,
             Opened = t.Opened, Seen = had, Shown = had, Pictures = t.Small
         };
     }
     public Turn Back(bool lost, List<string> small = null) {
         var t = new Turn {
-            Question = Question, Note = Note, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost,
+            Question = Question, Note = Note, By = By, From = From, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost,
             Small = small ?? new List<string>()
         };
         t.Add(Answer);

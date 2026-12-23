@@ -43,13 +43,19 @@ class Hub {
         Hot = Register;
         client = new Client(s);
         answer = new AnswerView(s) { Cost = t => client.Cost(t), Open = Browse, Copied = Copy };
-        desk = new SetView(s) { Hotkey = (m, v) => Hot(m, v), Try = () => client.Try(Pictures.Number("4827"), "4827") };
+        desk = new SetView(s) { Hotkey = (m, v) => Hot(m, v) };
+        desk.Shops.Try = p => client.Test(p, Pictures.Number("4827"), "4827");
+        desk.Shops.Use += Use;
+        desk.Shops.Changed += Named;
         tray = new Tray(s, scale, hook.Handle);
         pet = tray.Pet;
         chat = new Chat(s, client, answer, pet.Life);
 
         answer.New += Start;
         answer.More += More;
+        answer.Pick.Use += Use;
+        answer.Pick.Manage += OpenDesk;
+        answer.Swap += p => { Use(p, p.Model); chat.Again(); };
         answer.Big += p => Enlarge(p, answerWin, () => { answer.Field.Redraw(); answer.Input.Focus(); });
         answer.Close += () => answerWin.Hide();
         answer.Old += ShowPast;
@@ -78,7 +84,7 @@ class Hub {
         tray.Open();
         bool ok = Hot(set.Mod, set.Vk);
         ShowPet();
-        if (!ok || !set.Ready || !boot && !set.Pet) OpenDesk();
+        if (!ok || !set.Now.Ready || !boot && !set.Pet) OpenDesk();
         if (!ok) desk.Tell("快捷键 " + SetView.KeyName(set.Mod, set.Vk) + " 被别的软件占用了，在下面换一个。", Look.Bad);
     }
     public void Shut() {
@@ -108,15 +114,37 @@ class Hub {
     /// 点一下小人就提问。只有答案还在写、窗口又收起来了，才是把它叫回来，免得打断
     void Tap() { if (answer.Busy && !answerWin.IsVisible) ShowAnswer(); else Start(); }
 
+    // ---- 换供应商和模型 ----
+    /// 在哪里换都走这里，几个窗口一起变。正在写的答案不受影响，下一句才用新的
+    public void Use(Shop p, string model) { set.Use(p, model); set.Save(); Named(); }
+    void Named() {
+        answer.Pick.Refresh();
+        if (view != null) view.Switch();
+        desk.Switched();
+    }
+
     // ---- 设置和历史 ----
     public void OpenDesk() {
         if (deskWin == null)
-            deskWin = new Sheet(desk, "Asking 设置") {
-                SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterScreen
-            };
+            MakeDesk();
         desk.Fill();
+        deskWin.Topmost = ask != null; // 从提问画面里打开的，要盖在它上面
         deskWin.Show();
         deskWin.Activate();
+    }
+    /// 存的供应商多了会变高：超过屏幕就能滚，底下露不出来就往上挪
+    void MakeDesk() {
+        var area = SystemParameters.WorkArea;
+        var scroll = Look.Scroll();
+        scroll.Content = desk;
+        scroll.MaxHeight = area.Height - Sheet.Edge * 2;
+        deskWin = new Sheet(scroll, "Asking 设置") {
+            SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
+        deskWin.SizeChanged += delegate {
+            double low = area.Bottom - deskWin.ActualHeight;
+            if (deskWin.Left < area.Right && deskWin.Left >= area.Left && deskWin.Top > low) deskWin.Top = Math.Max(area.Top, low);
+        };
     }
     /// 小窗里显示哪一页：历史，还是答案
     void Page(bool old) {
@@ -144,7 +172,7 @@ class Hub {
     void Shoot(bool more) {
         if (big != null) { big.Activate(); return; }
         if (ask != null) { ask.Activate(); return; }
-        if (!set.Ready) { OpenDesk(); desk.Tell("先把接口填好，再来问。", Look.Bad); return; }
+        if (!set.Now.Ready) { OpenDesk(); desk.Tell("先把接口填好，再来问。", Look.Bad); return; }
         var before = Native.GetForegroundWindow();
         if (before == hook.Handle && tray.Front != IntPtr.Zero) before = tray.Front;
         bool had = answerWin != null && answerWin.IsVisible;
@@ -160,6 +188,7 @@ class Hub {
         Action close = () => {
             ask = null;
             view = null;
+            if (deskWin != null) deskWin.Topmost = false;
             win.Close();
             ShowPet();
             if (!more && before != IntPtr.Zero) Native.SetForegroundWindow(before);
@@ -180,6 +209,8 @@ class Hub {
             if (more) answerWin.Activate();
         };
         mine.Big += p => Enlarge(p, win, mine.Redraw);
+        mine.Pick.Use += Use;
+        mine.Pick.Manage += OpenDesk;
         // Alt+F4 和 Esc 一样
         win.Closing += (o, e) => { if (ask == win) { e.Cancel = true; win.Dispatcher.BeginInvoke(new Action(mine.Quit)); } };
         win.Show();

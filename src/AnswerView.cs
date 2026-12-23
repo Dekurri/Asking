@@ -18,7 +18,7 @@ class AnswerView : Grid {
         public StackPanel Below, Mind; // Mind：思考过程
         public string Seen = "", Mused = "";
         public Button Head;
-        public TextBlock Flow;
+        public TextBlock Flow, From;   // From：换成谁回答了
         public ScrollViewer View;
         public bool? Want;             // 用户自己展开或收起过
         public bool Open;
@@ -32,9 +32,11 @@ class AnswerView : Grid {
     readonly Settings set;
     Button send, copy, snap;
     string hint = Plain;
+    public readonly Pick Pick;
     bool busy;
     public event Action<Draft> Ask;
     public event Action Stop, New, Close, Retry, Old, More; // More：再截一张图来问
+    public event Action<Shop> Swap;                        // 这家用不了，换一家再试
     public event Action<Pic> Big;                          // 点开了一张小图
     public Action<string> Open = u => { }, Copied = t => { };
     public Func<Turn, string> Cost = t => "";
@@ -48,6 +50,7 @@ class AnswerView : Grid {
 
     public AnswerView(Settings s) {
         set = s;
+        Pick = new Pick(s, 118);
         foreach (bool rest in new[] { false, true, false, false })
             RowDefinitions.Add(new RowDefinition { Height = rest ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         scroll.Content = list;
@@ -99,7 +102,10 @@ class AnswerView : Grid {
     UIElement MakeLine() {
         Input.PreviewKeyDown += (o, e) => {
             if (e.Key == Key.Enter) { e.Handled = true; if (field.Enter() && !busy) Go(); }
-            else if (e.Key == Key.Escape) { e.Handled = true; if (busy) Halt(); else if (Close != null) Close(); }
+            else if (e.Key == Key.Escape) {
+                e.Handled = true;
+                if (Pick.Open) Pick.Open = false; else if (busy) Halt(); else if (Close != null) Close();
+            }
         };
         send = Look.Button("Round", null, () => { if (busy) Halt(); else Go(); });
         send.Width = send.Height = 30;
@@ -108,9 +114,11 @@ class AnswerView : Grid {
         snap.Padding = new Thickness(0);
         snap.Width = snap.Height = 30;
         snap.VerticalAlignment = VerticalAlignment.Bottom;
-        snap.Margin = new Thickness(6, 0, 6, 0);
+        snap.Margin = new Thickness(4, 0, 6, 0);
+        Pick.VerticalAlignment = VerticalAlignment.Bottom;
+        Pick.Margin = new Thickness(6, 0, 0, 1);
         ToolTipService.SetShowOnDisabled(snap, true);
-        var line = Look.Ends(field, Look.Row(snap, send));
+        var line = Look.Ends(field, Look.Row(Pick, snap, send));
         line.Margin = new Thickness(12, 6, 7, 6);
         return new Border {
             Child = line, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Look.Line,
@@ -178,6 +186,9 @@ class AnswerView : Grid {
         i.Head.FontSize = 12.5;
         i.Head.HorizontalAlignment = HorizontalAlignment.Left;
         i.Head.Margin = new Thickness(-6, 0, 0, 0);
+        i.From = Look.Text("", 12.5, Look.Mute);
+        i.From.Margin = new Thickness(0, 0, 0, 6);
+        i.From.Visibility = Visibility.Collapsed;
         i.Flow = Look.Text("", 12.5, Look.Mute);
         i.Flow.LineHeight = 20;
         i.View = new ScrollViewer {
@@ -187,6 +198,7 @@ class AnswerView : Grid {
         i.Mind = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 10) };
         i.Mind.Children.Add(i.Head);
         i.Mind.Children.Add(i.View);
+        list.Children.Add(i.From);
         list.Children.Add(i.Mind);
         list.Children.Add(box);
         list.Children.Add(below);
@@ -206,6 +218,14 @@ class AnswerView : Grid {
         snap.ToolTip = on ? "等它写完再截" : "再截一张图，接着问";
         if (!on) cost.ToolTip = null;
         if (!on) cost.Text = Last == null ? "" : Cost(Last);
+    }
+    /// 中途换了模型：在答案上面写一句换成了谁
+    void Whose(Item i) {
+        var t = i.Turn;
+        var was = items.TakeWhile(x => x != i).Select(x => x.Turn).LastOrDefault(x => x.By.Length > 0 && x.Answer.Length > 0);
+        bool on = was != null && t.Answer.Length > 0 && t.By.Length > 0 && (was.By != t.By || was.From != t.From);
+        i.From.Text = on ? "换成 " + (was.By != t.By ? t.By : t.From) + " 回答" : "";
+        i.From.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
     }
     /// 还在想，没开始回答
     bool Musing(Item i) { return busy && i == items[items.Count - 1] && i.Turn.Answer.Length == 0; }
@@ -231,14 +251,15 @@ class AnswerView : Grid {
         var i = items[items.Count - 1];
         string s = i.Turn.Answer;
         bool end = scroll.VerticalOffset >= scroll.ScrollableHeight - 4;
+        Whose(i);
         Muse(i, Musing(i));
         if (s == i.Seen) { if (end) scroll.ScrollToEnd(); return; }
         i.Seen = s;
         Prose.Fill(i.Box.Document, s, Look.Sizes[set.Size], Open);
         if (end) scroll.ScrollToEnd();
     }
-    /// 说完了、停下了或者出错了
-    public void Finish(string error) {
+    /// 说完了、停下了或者出错了。theirs：是这家供应商的问题
+    public void Finish(string error, bool theirs = false) {
         Refresh();
         if (items.Count == 0) return;
         var i = items[items.Count - 1];
@@ -249,8 +270,16 @@ class AnswerView : Grid {
             var t = Look.Text(error, 13.5, Look.Bad); t.Margin = new Thickness(0, 2, 0, 8); i.Below.Children.Add(t);
             var b = Look.Button("Chip", "再试一次", () => { if (!busy && Retry != null) Retry(); });
             b.FontSize = 12.5;
-            b.HorizontalAlignment = HorizontalAlignment.Left;
-            i.Below.Children.Add(b);
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            var other = theirs ? set.Other(i.Turn.Shop ?? set.Now) : null;
+            if (other != null) {
+                var swap = Look.Button("Dark", "换成 " + other.Name + " 再试", () => { if (!busy && Swap != null) Swap(other); });
+                swap.FontSize = 12.5;
+                swap.Margin = new Thickness(0, 0, 8, 0);
+                line.Children.Add(swap);
+            }
+            line.Children.Add(b);
+            i.Below.Children.Add(line);
         } else if (i.Turn.Note.Length > 0) {
             var t = Look.Text(i.Turn.Note, 12.5, Look.Mute);
             t.Margin = new Thickness(0, 0, 0, 8);
@@ -288,6 +317,7 @@ class AnswerView : Grid {
         i.Seen = i.Mused = "";
     }
     // 自测用
+    public string From { get { return items[items.Count - 1].From.Text; } }
     public Button Snap { get { return snap; } }
     public string Head { get { return items[items.Count - 1].Head.Content as string; } }
     public Button HeadButton { get { return items[items.Count - 1].Head; } }

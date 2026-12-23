@@ -28,7 +28,7 @@ class Chat {
         this.figure = figure;
         answer.Ask += d => Put(d, true);
         answer.Stop += () => { if (job != null) job.Cancel(); };
-        answer.Retry += () => { answer.Wipe(); Run(); };
+        answer.Retry += Again;
         paint.Tick += delegate {
             int secs = (int)since.Elapsed.TotalSeconds;
             answer.Refresh();
@@ -80,13 +80,18 @@ class Chat {
                 }
         };
     }
+    /// 刚才那句再问一遍
+    public void Again() { answer.Wipe(); Run(); }
     async void Run() {
         if (job != null) job.Cancel();
         var mine = job = new CancellationTokenSource();
         var turns = talk.ToList();
         var t = turns[turns.Count - 1];
         string error = null;
+        bool theirs = false;
         t.Deep = think;
+        t.Shop = set.Now; // 现在就定下来，准备图的时候用户可能又换了
+        t.By = t.Shop.Model;
         doing = t.Load != null || t.Pictures.Count > 0 ? "正在看…" : "正在想…";
         answer.Working(true, doing);
         figure.Do(Doing.Think);
@@ -100,12 +105,12 @@ class Chat {
             });
         }
         catch (OperationCanceledException) { t.Note = "停下了。"; }
-        catch (UserError e) { error = e.Message; }
+        catch (UserError e) { error = e.Message; theirs = e.Theirs; }
         catch (Exception e) { error = "出错了：" + e.Message; }
         if (job != mine) return;
         paint.Stop();
         job = null;
-        answer.Finish(error);
+        answer.Finish(error, theirs);
         figure.End(error != null ? false : t.Note == "停下了。" ? (bool?)null : true);
         Keep();
         if (error == null) Purse(t);
@@ -123,7 +128,7 @@ class Chat {
     /// 存进历史。没有回答的不存
     void Keep() {
         if (now == null) return;
-        var said = talk.Where(t => t.Answer.Length > 0).Select(Said.From).ToList();
+        var said = talk.Where(t => t.Answer.Length > 0).Select(Said.Of).ToList();
         if (said.Count == 0) return;
         now.Keep(said);
         now.When = DateTime.UtcNow.Ticks;
@@ -152,7 +157,7 @@ class Chat {
     }
     /// 答完了，看看账户还剩多少。查到时已经在问别的，就不写了
     async void Purse(Turn t) {
-        var left = await Task.Run(() => client.Left());
+        var left = await Task.Run(() => client.Left(t.Shop));
         if (left == null || answer.Busy || answer.Last != t) return;
         string tip, say = Money.Say(left, set.Coin, out tip);
         answer.Left(say, tip);

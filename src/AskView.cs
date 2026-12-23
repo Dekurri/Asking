@@ -33,9 +33,12 @@ class AskView : Grid {
         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
     };
     readonly TextBlock tip, keys;
+    public readonly Pick Pick;
     readonly StackPanel chips = new StackPanel { Orientation = Orientation.Horizontal };
     readonly TranslateTransform shift = new TranslateTransform();
     readonly DispatcherTimer turn = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+    readonly Client with;
+    bool deep, web;                  // 用户想不想要。这家做不到时开关是关的，换回来还记得
     readonly bool blank, more;       // more：接着问，不是新的问题
     PointF? corner;                  // 正在拖的框，从哪个角开始
     System.Drawing.Rectangle trial;  // 正在拖的框
@@ -62,7 +65,8 @@ class AskView : Grid {
     public AskView(GdiBitmap shot, double scale, Settings set, Client with = null, Draft rest = null) {
         Shot = shot;
         this.scale = scale;
-        with = with ?? new Client(set);
+        this.with = with ?? new Client(set);
+        Pick = new Pick(set, 130) { Margin = new Thickness(0, 0, 8, 0) };
         blank = global::Shot.Blank(shot);
         more = rest != null;
         rest = rest ?? new Draft();
@@ -84,11 +88,14 @@ class AskView : Grid {
         foreach (var e in new UIElement[] { pic, dim, edge, ink, tip, keys }) Children.Add(e);
 
         All = Look.Switch("整个屏幕", set.Whole);
-        Deep = Look.Switch("深度思考", with.CanThink && (rest.Think ?? set.Think));
-        Web = Look.Switch("联网搜索", with.CanSearch && (rest.Search ?? set.Search));
-        Switches(with);
+        Deep = Look.Switch("深度思考", false);
+        Web = Look.Switch("联网搜索", false);
+        deep = rest.Think ?? set.Think;
+        web = rest.Search ?? set.Search;
+        Switches();
+        Fit();
         Panel = new Border {
-            Child = Sheet.Frame(Body()), Width = Math.Min(784, Width - 20),
+            Child = Sheet.Frame(Body()), Width = Math.Min(844, Width - 20),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, 0, Gap), RenderTransform = shift, Cursor = Cursors.Arrow
         };
@@ -105,21 +112,33 @@ class AskView : Grid {
         Refresh();
     }
     double Gap { get { return Math.Min(70, Height / 12); } } // 输入框离屏幕下边多远
-    /// 三个开关。接口做不到的变灰，说明原因
-    void Switches(Client with) {
+    /// 三个开关
+    void Switches() {
         All.ToolTip = "把整个屏幕也发过去";
         All.Margin = Deep.Margin = new Thickness(0, 0, 18, 0);
         Web.Margin = new Thickness(0, 0, 14, 0);
         All.Click += delegate { Switched(); };
-        Deep.IsEnabled = with.CanThink;
-        Deep.ToolTip = with.CanThink ? "先想清楚再回答，更准；关掉更快" : "这家接口的思考由服务商决定";
         ToolTipService.SetShowOnDisabled(Deep, true);
         Deep.Click += delegate { Tip(false); };
-        Web.IsEnabled = with.CanSearch;
-        if (!with.CanSearch) Web.ToolTip = "现在用的接口没有自带联网搜索";
         ToolTipService.SetShowOnDisabled(Web, true);
         Web.Click += delegate { Tip(false); };
     }
+    /// 接口做不到的开关变灰，说明原因
+    void Fit() {
+        Deep.IsEnabled = with.CanThink;
+        Deep.IsChecked = with.CanThink && deep;
+        Deep.ToolTip = with.CanThink ? "先想清楚再回答，更准；关掉更快" : "这家接口的思考由服务商决定";
+        Web.IsEnabled = with.CanSearch;
+        Web.IsChecked = with.CanSearch && web;
+        Web.ToolTip = with.CanSearch ? null : "现在用的接口没有自带联网搜索";
+    }
+    /// 记下开关现在拨在哪边
+    void Note() {
+        if (Deep.IsEnabled) deep = Deep.IsChecked == true;
+        if (Web.IsEnabled) web = Web.IsChecked == true;
+    }
+    /// 换了供应商或模型
+    public void Switch() { Note(); Pick.Refresh(); Fit(); Tip(false); }
     void Switched() {
         Box = null;
         if (!Whole) ink.Wipe(); // 关掉时圈的线没处放，一起清掉
@@ -147,7 +166,7 @@ class AskView : Grid {
             b.Margin = new Thickness(0, 0, 8, 0);
             chips.Children.Add(b);
         }
-        var bottom = Look.Ends(chips, Look.Row(All, Deep, Web, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null))));
+        var bottom = Look.Ends(chips, Look.Row(All, Deep, Web, Pick, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null))));
         bottom.Margin = new Thickness(0, 12, 0, 0);
         var body = new StackPanel { Margin = new Thickness(18, 14, 16, 14) };
         body.Children.Add(top);
@@ -275,7 +294,7 @@ class AskView : Grid {
     void Keys(object o, KeyEventArgs e) {
         bool undo = e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control;
         if (e.Key == Key.Enter && !(Keyboard.FocusedElement is Button)) { e.Handled = true; if (field.Enter()) Go(null); }
-        else if (e.Key == Key.Escape) { e.Handled = true; Quit(); }
+        else if (e.Key == Key.Escape) { e.Handled = true; if (Pick.Open) Pick.Open = false; else Quit(); }
         else if (undo && (inkLast || Input.Text.Length == 0)) e.Handled = Undo();
     }
     public void Quit() { if (Cancel != null) Cancel(); }
@@ -285,7 +304,8 @@ class AskView : Grid {
         if (word != null) s = s.Length == 0 ? word : word + "：" + s;
         if (s.Length == 0 && Sees) s = Draft.Explain;
         if (s.Length == 0) { Input.Focus(); return; }
-        var d = new Draft { Text = s, Think = Deep.IsChecked, Search = Web.IsChecked };
+        Note();
+        var d = new Draft { Text = s, Think = deep, Search = web };
         if (Seen != null) d.Pics.Add(Seen);
         d.Pics.AddRange(field.Pics);
         if (Send != null) Send(d);

@@ -13,10 +13,14 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 /// 可以直接给用户看的错误
-class UserError : Exception { public UserError(string m) : base(m) { } }
+class UserError : Exception {
+    public readonly bool Theirs; // 是这家供应商的问题，换一家可能就好
+    public UserError(string m, bool theirs = false) : base(m) { Theirs = theirs; }
+}
 
 class Settings {
-    public string Format = "openai", Url = "", Model = "", Lock = ""; // Format：openai 或 anthropic
+    public List<Shop> Shops = new List<Shop>(); // 存了哪几家供应商
+    public int Using;                           // 正在用哪家
     public int Mod = 2, Vk = 0x78; // Ctrl+F9
     public bool Search = true, Whole = false, Think = true, ShowThought = true; // Whole：默认带上整个屏幕；ShowThought：答案上面显示思考过程
     public bool Pet = true, PetMoved = false, Walk = false; public double PetX, PetY, PetSize = 1; // 桌面小人：显不显示、拖到了哪、自己走不走动、放大到几倍
@@ -27,8 +31,14 @@ class Settings {
     public static string Where = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json");
     public static Settings Load() {
         try {
-            var s = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(Where, Encoding.UTF8)) ?? new Settings();
-            if (s.Lock.Length == 0 && s.Url == "https://api.deepseek.com") s.Url = s.Model = ""; // 第一版替用户预填的，不是用户自己填的
+            var js = new JavaScriptSerializer();
+            string text = File.ReadAllText(Where, Encoding.UTF8);
+            var s = js.Deserialize<Settings>(text) ?? new Settings();
+            if (s.Shops.Count == 0) { // 1.1.2 以前只能存一家，直接写在最外面
+                var old = js.Deserialize<Shop>(text);
+                bool ours = old.Lock.Length == 0 && old.Url == "https://api.deepseek.com"; // 第一版替用户预填的，不是用户自己填的
+                if (old.Url.Length > 0 && !ours) s.Keep(old);
+            }
             return s;
         }
         catch (Exception) { return new Settings(); }
@@ -37,18 +47,46 @@ class Settings {
         try { File.WriteAllText(Where, new JavaScriptSerializer().Serialize(this), new UTF8Encoding(false)); return true; }
         catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
     }
-    public bool Anthropic { get { return Format == "anthropic"; } }
+    readonly Shop none = new Shop();
+    /// 正在用的这家。一家都没存时是个空的
+    [ScriptIgnore] public Shop Now { get { return Shops.FirstOrDefault(p => p.Id == Using) ?? Shops.FirstOrDefault() ?? none; } }
+    /// 存下这家。新的就加在最后，改过的已经在里面了
+    public void Keep(Shop p) {
+        if (p.Model.Length > 0 && p.Models.Count == 0) p.Models.Add(p.Model);
+        if (!p.Models.Contains(p.Model)) p.Model = p.Models.FirstOrDefault() ?? "";
+        if (p.Name.Length == 0) p.Name = Shop.Call(p.Url);
+        if (Shops.Contains(p)) return;
+        p.Id = Shops.Select(q => q.Id).DefaultIfEmpty(0).Max() + 1;
+        Shops.Add(p);
+        if (Shops.Count == 1) Using = p.Id;
+    }
+    public void Use(Shop p, string model) { Using = p.Id; p.Model = model; }
+    /// 删掉的正好在用，就换到第一家；编号会再用，要记清楚，免得以后新加的被当成正在用
+    public void Drop(Shop p) { Shops.Remove(p); Using = Now.Id; }
+    /// 这家用不了时，可以换成哪家。没有就是 null
+    public Shop Other(Shop bad) { return Shops.FirstOrDefault(p => p != bad && p.Ready && !p.Owes); }
+}
+
+/// 一家供应商：地址、Key，和它的几个模型
+class Shop {
+    public int Id;
+    public string Name = "", Format = "openai", Url = "", Lock = ""; // Format：openai 或 anthropic
+    public List<string> Models = new List<string>();
+    public string Model = "";                                        // 上次用的是哪个模型
+    [ScriptIgnore] public bool Owes;                                 // 上次问的时候说余额不够
+
+    [ScriptIgnore] public bool Anthropic { get { return Format == "anthropic"; } }
     /// 够不够去问：地址对、有模型名、有 Key（本机的接口可以没有）
-    public bool Ready {
+    [ScriptIgnore] public bool Ready {
         get {
-            try {
-                return Client.Address(Url, Anthropic).IsLoopback && Model.Length > 0 || Model.Length > 0 && GetKey().Length > 0;
-            } catch (UserError) { return false; }
+            try { return Model.Length > 0 && (Client.Address(Url, Anthropic).IsLoopback || GetKey().Length > 0); }
+            catch (UserError) { return false; }
         }
     }
     /// Key 用 Windows 账号加密，换个账号或换台电脑就解不开
     public void SetKey(string t) {
         if (t == GetKey()) return;
+        Owes = false;
         Lock = t.Length == 0 ? ""
             : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(t), null, DataProtectionScope.CurrentUser));
     }
@@ -58,6 +96,18 @@ class Settings {
                 : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(Lock), null, DataProtectionScope.CurrentUser));
         }
         catch (Exception) { return ""; }
+    }
+    /// 没起名字时，按地址叫一个
+    public static string Call(string url) {
+        Uri u;
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out u)) return "没起名字";
+        switch (u.Host) {
+            case "api.deepseek.com": return "DeepSeek";
+            case "api.moonshot.cn": case "api.moonshot.ai": return "Kimi";
+            case "api.openai.com": return "OpenAI";
+            case "api.anthropic.com": return "Anthropic";
+        }
+        return u.IsLoopback ? "本机" : Regex.Replace(u.Host, @"^(api|www)\.", "");
     }
 }
 
@@ -75,6 +125,9 @@ class Turn {
     public List<Source> Sources = new List<Source>();
     public object Calls;                               // OpenAI 格式：接口要求原样带回去的搜索记录
     public ArrayList Raw = new ArrayList(), Blocks;    // Anthropic 格式：正在收的内容块；完整答完后，追问时原样带回去的
+    public Shop Shop;                                  // 问的哪家；null 就是正在用的那家
+    public string By = "", From = "";                  // 哪个模型答的、那家叫什么
+    public Uri To;                                     // 发到了哪里
     public bool? Deep;                                 // 这次要不要深度思考；null 就按设置
     public string Note = "", Thought = "";              // Thought：思考的内容。OpenAI 格式追问时要带回去
     public int Took; int start; bool mulling;          // Took：想了多久，毫秒
@@ -137,10 +190,11 @@ class Client {
             throw new UserError("接口地址要以 https:// 开头。");
         return to;
     }
-    public bool CanSearch { get { try { return set.Anthropic || DeepSeek(Address(set.Url, false)); } catch (UserError) { return false; } } }
-
+    /// 正在用的这家能不能联网搜索
+    public bool CanSearch { get { return Searches(set.Now); } }
+    bool Searches(Shop p) { try { return p.Anthropic || DeepSeek(Address(p.Url, false)); } catch (UserError) { return false; } }
     /// 思考能不能由我们开关。还没填地址时先当能
-    public bool CanThink { get { try { return DeepSeek(Address(set.Url, set.Anthropic)); } catch (UserError) { return true; } } }
+    public bool CanThink { get { try { return DeepSeek(Address(set.Now.Url, set.Now.Anthropic)); } catch (UserError) { return true; } } }
 
     static Dictionary<string, object> Map(params object[] kv) {
         var d = new Dictionary<string, object>(); for (int i = 0; i < kv.Length; i += 2) d[(string)kv[i]] = kv[i + 1]; return d;
@@ -184,31 +238,37 @@ class Client {
         return parts;
     }
 
-    static List<object> History(IList<Turn> talk, Turn now, bool anthropic, bool own) { // 思考中途开关过，搜索和思考的记录就对不上了，只带文字
+    /// 搜索和思考的记录，只能原样还给同一家的同一个模型，思考也没有中途开关过；不然就只带文字
+    static bool Same(Turn t, Turn now) { return t.To == now.To && t.By == now.By && t.Think == now.Think; }
+    static List<object> History(IList<Turn> talk, Turn now, bool anthropic, bool own) {
         var o = new List<object>();
         foreach (var t in talk) {
             o.Add(Map("role", "user", "content", Content(t, anthropic)));
             if (t == now) break; if (t.Answer.Length == 0) continue; // 上次出错了，没有回答
-            var a = Map(
-                "role", "assistant", "content", anthropic && t.Blocks != null && t.Think == now.Think ? (object)t.Blocks : t.Answer);
-            if (!anthropic && own && t.Think == now.Think && t.Calls != null) a["server_tool_calls"] = t.Calls;
-            if (!anthropic && own && t.Think == now.Think && t.Thought.Length > 0) a["reasoning_content"] = t.Thought;
+            bool same = Same(t, now);
+            var a = Map("role", "assistant", "content", anthropic && t.Blocks != null && same ? (object)t.Blocks : t.Answer);
+            if (!anthropic && own && same && t.Calls != null) a["server_tool_calls"] = t.Calls;
+            if (!anthropic && own && same && t.Thought.Length > 0) a["reasoning_content"] = t.Thought;
             o.Add(a);
         }
         return o;
     }
     /// 问最后一条，前面的都当上文。答案边收边写进 Turn；status 在后台线程里调用
     public async Task Ask(IList<Turn> talk, bool search, Action<string> status, CancellationToken stop) {
-        bool anthropic = set.Anthropic;
-        Uri to = Address(set.Url, anthropic);
-        bool own = DeepSeek(to);
-        string key = set.GetKey();
+        // 这家的东西先全部拿好，问到一半用户换了、改了都不影响
         var now = talk[talk.Count - 1];
-        if (set.Model.Trim().Length == 0) throw new UserError("还没填模型名。");
+        var shop = now.Shop ?? set.Now;
+        if (now.Shop == null) now.By = shop.Model;
+        bool anthropic = shop.Anthropic;
+        Uri to = now.To = Address(shop.Url, anthropic);
+        bool own = DeepSeek(to);
+        string key = shop.GetKey(), who = shop.Name.Length > 0 ? shop.Name + " " : "接口";
+        now.From = shop.Name;
+        if (now.By.Length == 0) throw new UserError("还没填模型名。");
         search = search && (own || anthropic); now.Clear(); now.Think = own && (now.Deep ?? set.Think);
         string role = Role + "今天是 " + DateTime.Now.ToString("yyyy-MM-dd") + "。"
             + (search ? "需要最新消息，或者对事实没有十足把握时，就上网核实，能用图搜的也可以用图搜；看图就能确定的不用查。" : "你现在不能上网，拿不准的最新消息要说明。");
-        var messages = History(talk, now, anthropic, own); var ask = Map("model", set.Model.Trim(), "messages", messages, "stream", true);
+        var messages = History(talk, now, anthropic, own); var ask = Map("model", now.By, "messages", messages, "stream", true);
         if (anthropic) {
             ask["system"] = role;
             ask["max_tokens"] = 32000;
@@ -233,8 +293,8 @@ class Client {
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stop)) {
                 limit.CancelAfter(Patience); HttpResponseMessage res;
                 try { res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false); }
-                catch (HttpRequestException) { throw new UserError("连不上接口。检查一下网络和接口地址。"); }
-                catch (OperationCanceledException) { stop.ThrowIfCancellationRequested(); throw new UserError("接口太久没回应，再试一次。"); }
+                catch (HttpRequestException) { throw new UserError("连不上" + (shop.Name.Length > 0 ? " " + shop.Name : "接口") + "。检查一下网络和接口地址。", true); }
+                catch (OperationCanceledException) { stop.ThrowIfCancellationRequested(); throw new UserError(who + "太久没回应，再试一次。", true); }
                 using (res) {
                     int code = (int)res.StatusCode;
                     if (code >= 200 && code <= 299) {
@@ -245,16 +305,22 @@ class Client {
                             ask["messages"] = messages;
                             continue;
                         }
+                        shop.Owes = false;
                         Finish(now, end); now.Note = (note + " " + now.Note).Trim(); return;
                     }
                     string why = "";
-                    bool full = false;
+                    bool full = false, broke = code == 402;
                     try {
                         var all = Parse(js, await res.Content.ReadAsStringAsync().ConfigureAwait(false));
                         why = Clean(Get(all, "error"), key);
-                        full = (code == 400 || code == 413 || code == 422) && Full(all);
+                        full = (code == 400 || code == 413 || code == 422) && Says(all, TooLong);
+                        broke = broke || code >= 400 && code < 500 && Says(all, Broke);
                     } catch (Exception) { }
                     stop.ThrowIfCancellationRequested(); var before = talk.Where(t => t != now && t.Answer.Length > 0).ToList();
+                    if (broke) {
+                        shop.Owes = true;
+                        throw new UserError(who + "余额不够了（" + code + "）。去充值，或者换一家接着用" + why, true);
+                    }
                     if (full) { // 去掉搜索也没用。Anthropic 格式会把留给回答的长度也算进去，先少留一点试试
                         if (anthropic && rests == 0 && (int)ask["max_tokens"] > 4096) { ask["max_tokens"] = 4096; continue; }
                         throw new UserError(before.Count > 0 ? Long : "这次问的内容太长，模型装不下。删短一点再问。");
@@ -269,31 +335,36 @@ class Client {
                         if (ask.Remove("stream_options") | ask.Remove("thinking")) continue;
                         if (anthropic && (int)ask["max_tokens"] > 4096) { ask["max_tokens"] = 4096; continue; }
                     }
-                    throw new UserError(Explain(code, talk.Any(t => t.Pictures.Count > 0), before.Any(t => t.Pictures.Count > 0)) + why);
+                    throw new UserError(
+                        Explain(code, who, talk.Any(t => t.Pictures.Count > 0), before.Any(t => t.Pictures.Count > 0)) + why,
+                        code == 401 || code == 403 || code == 404 || code == 429 || code >= 500);
                 }
             }
         }
     }
     const string Long = "这段聊得太长，模型装不下了。点“新问题”重新开始。";
     /// 接口是不是在说整段对话装不下。各家说法不同，没有统一的错误码
-    static readonly Regex full = new Regex(
+    static readonly Regex TooLong = new Regex(
         @"(?i)context[ _](length|window|limit|size)|prompt (is too long|exceeds)|input (is too long|token count)|range of input length|model token limit|max message tokens|too many (input |prompt )?tokens|上下文|输入.{0,6}(过长|太长|超)"
     );
-    static bool Full(object all) {
+    /// 是不是在说账户没钱了。有的不用 402，写在 400、403、429 里
+    static readonly Regex Broke = new Regex(
+        @"(?i)insufficient[ _]?(account )?(balance|quota|credits?|funds)|exceeded_current_quota|exceeded your current quota|credit balance is too low|arrearage|余额不足|余额不够|欠费"
+    );
+    static bool Says(object all, Regex what) {
         object e = Get(all, "error");
-        return full.IsMatch(
+        return what.IsMatch(
             string.Join(" ", e as string ?? "", Str(e, "message"), Str(e, "code"), Str(e, "type"), Str(all, "message"), Str(all, "code")));
     }
     /// seen：前面带图的问题答上来过，那就多半不是看不了图
-    static string Explain(int code, bool pictures, bool seen) {
-        if (code == 401 || code == 403) return "接口不认这个 Key（" + code + "），去设置里看一下。";
-        if (code == 402) return "接口说余额不够了（402）。";
-        if (code == 404) return "接口说找不到，检查接口格式、地址和模型名（404）";
+    static string Explain(int code, string who, bool pictures, bool seen) {
+        if (code == 401 || code == 403) return who + "不认这个 Key（" + code + "），去设置里看一下。";
+        if (code == 404) return who + "说找不到，检查接口格式、地址和模型名（404）";
         if (code == 413) return "图太大，接口不收（413）。框小一点，关掉“整个屏幕”试试。";
         if (code == 429) return "问得太快或额度不够（429），等一会儿再试。";
         if (pictures && (code == 400 || code == 415 || code == 422))
             return (seen ? "接口没收下，可能是聊得太长，或者中途换的模型看不了图（" : "接口没收下，这个模型可能看不了图（") + code + "）";
-        return code >= 500 ? "接口那边出错了（" + code + "），等一会儿再试。" : "接口出错了（" + code + "）";
+        return code >= 500 ? who + "那边出错了（" + code + "），等一会儿再试。" : who + "出错了（" + code + "）";
     }
     /// 接口自己说的原因，截短，并去掉可能带出来的 Key
     static string Clean(object e, string key) {
@@ -488,8 +559,8 @@ class Client {
     public string Cost(Turn t, DateTime utc) {
         if (t.In + t.Out == 0) return "";
         // 后两个是旧名字，按同样的价算
-        string m = set.Model.Trim();
-        bool known = DeepSeek(Address(set.Url, set.Anthropic))
+        string m = t.By;
+        bool known = t.To != null && DeepSeek(t.To)
             && (m == "deepseek-flash" || m == "deepseek-v4-flash" || m == "deepseek-v4-flash-vision-exp");
         if (!known) return "用了 " + (t.In + t.Out).ToString("N0") + " 个 token";
         bool peak = utc.DayOfWeek != DayOfWeek.Saturday && utc.DayOfWeek != DayOfWeek.Sunday
@@ -500,9 +571,10 @@ class Client {
 
     public Func<Uri, Uri> Purse = Money.Where;
     /// 账户还剩多少，按货币分。这家查不了、没查到，都返回 null：余额是附带的，不该影响答案
-    public async Task<Dictionary<string, double>> Left() {
+    public async Task<Dictionary<string, double>> Left(Shop p = null) {
         try {
-            Uri from = Purse(Address(set.Url, set.Anthropic)); string key = set.GetKey(); if (from == null || key.Length == 0) return null;
+            p = p ?? set.Now;
+            Uri from = Purse(Address(p.Url, p.Anthropic)); string key = p.GetKey(); if (from == null || key.Length == 0) return null;
             using (var limit = new CancellationTokenSource(Math.Min(Patience, 10000)))
                 using (var req = new HttpRequestMessage(HttpMethod.Get, from)) {
                 req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
@@ -513,13 +585,28 @@ class Client {
         } catch (Exception) { return null; }
     }
 
-    /// 设置里的测试：给它看一张写着数字的小图。返回给用户看的话
-    public async Task<string> Try(string picture, string answer) {
-        var t = new Turn { Question = "图里的数字是多少？只回答数字。", Whole = true }; t.Pictures.Add(picture);
+    /// 设置里的测试，这家的每个模型都试一下。返回给用户看的话，good 是不是全都行
+    public async Task<Tested> Test(Shop p, string picture, string answer) {
+        var all = await Task.WhenAll(p.Models.Select(async m => {
+            try { return new Tested { Good = true, Text = await Try(p, m, picture, answer).ConfigureAwait(false) }; }
+            catch (UserError e) { return new Tested { Text = e.Message }; }
+        })).ConfigureAwait(false);
+        bool alike = all.All(x => x.Text == all[0].Text);
+        return new Tested {
+            Good = all.All(x => x.Good),
+            Text = alike ? (all.Length > 1 && all[0].Good ? "每个模型都" : "") + all[0].Text : string.Join("\n", all.Select((x, i) => p.Models[i] + "：" + x.Text))
+        };
+    }
+    /// 给它看一张写着数字的小图。不行就抛 UserError
+    async Task<string> Try(Shop p, string model, string picture, string answer) {
+        var t = new Turn { Question = "图里的数字是多少？只回答数字。", Whole = true, Shop = p, By = model }; t.Pictures.Add(picture);
         await Ask(new[] { t }, true, x => { }, CancellationToken.None).ConfigureAwait(false);
         bool sees = Regex.Replace(t.Answer, "[^0-9]", "").Contains(answer);
         if (!sees) throw new UserError("连上了，但它没认出图里的字，这个模型可能看不了图。");
         return "连上了，能看图，"
-            + (!CanSearch ? "不能联网搜索" : t.Note.Length > 0 ? "但搜索用不了" : DeepSeek(Address(set.Url, set.Anthropic)) ? "能搜索" : "搜索要实际问一次才知道");
+            + (!Searches(p) ? "不能联网搜索" : t.Note.Length > 0 ? "但搜索用不了" : DeepSeek(t.To) ? "能搜索" : "搜索要实际问一次才知道");
     }
 }
+
+/// 测试的结果
+class Tested { public bool Good; public string Text = ""; }
