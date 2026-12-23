@@ -1,4 +1,4 @@
-// 历史记录。一次对话一个文件，用 Windows 账号加密，放在程序旁边的 history 里。只存文字和圈住的小图，不存整个屏幕。
+// 历史记录。一次对话一个文件，用 Windows 账号加密，放在程序旁边的 history 里。只存文字和框住的小图，不存整个屏幕。
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,18 +9,18 @@ using System.Web.Script.Serialization;
 
 /// 存下来的一问一答
 class Said {
-    public string Question = "", Answer = "", Note = ""; public List<Source> Sources = new List<Source>(); public List<string> Words = new List<string>(); public int ByPicture, Opened;
-    public static Said From(Turn t) { return new Said { Question = t.Question, Answer = t.Answer, Note = t.Note, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture, Opened = t.Opened }; }
+    public string Question = "", Answer = "", Note = ""; public List<Source> Sources = new List<Source>(); public List<string> Words = new List<string>(); public int ByPicture, Opened; public bool Seen = true; // Seen：当时附了图（以前的记录都附了）
+    public static Said From(Turn t) { return new Said { Question = t.Question, Answer = t.Answer, Note = t.Note, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture, Opened = t.Opened, Seen = t.Pictures.Count > 0 || t.Lost }; }
     public Turn Back(bool lost) { var t = new Turn { Question = Question, Note = Note, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost }; t.Add(Answer); return t; }
 }
 
 /// 一次对话
 class Record {
     public string Id = ""; public long When; // 最后一次问答的时间，UTC
-    public List<string> Pictures = new List<string>(); public List<Said> Turns = new List<Said>(); // Pictures：圈住的小图，data: 地址
+    public List<string> Pictures = new List<string>(); public List<Said> Turns = new List<Said>(); // Pictures：框住的小图，data: 地址
     [ScriptIgnore] public DateTime Local { get { return new DateTime(When, DateTimeKind.Utc).ToLocalTime(); } }
     /// 找回对话。当时的图没有存，要告诉模型看不到了
-    public List<Turn> Talk() { return Turns.Select((s, i) => s.Back(i == 0)).ToList(); }
+    public List<Turn> Talk() { return Turns.Select((s, i) => s.Back(i == 0 && s.Seen)).ToList(); }
 }
 
 static class Past {

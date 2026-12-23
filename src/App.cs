@@ -31,10 +31,10 @@ class Hub {
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += Moved;
         desk.Close += () => deskWin.Hide(); desk.Quit += () => Leave();
         paint.Tick += delegate { answer.Refresh(); if (answer.Busy) answer.Working(true, doing + (since.Elapsed.TotalSeconds < 3 ? "" : "　" + (int)since.Elapsed.TotalSeconds + " 秒")); };
-        hook = new HwndSource(new HwndSourceParameters("ask-screen") { Width = 0, Height = 0, WindowStyle = 0 }); hook.AddHook((IntPtr h, int m, IntPtr w, IntPtr l, ref bool done) => { if (m == 0x312) { done = true; Start(); } return IntPtr.Zero; });
-        using (var i = typeof(Hub).Assembly.GetManifestResourceStream("app.ico")) tray.Icon = new System.Drawing.Icon(i, Forms.SystemInformation.SmallIconSize); tray.Text = "问屏幕"; tray.MouseClick += (o, e) => { if (e.Button == Forms.MouseButtons.Left) OpenDesk(); };
-        menu = new Forms.ContextMenuStrip(); var one = menu.Items.Add("问屏幕", null, delegate { Later(Start); }); var last = menu.Items.Add("上次的答案", null, delegate { ShowAnswer(); }); menu.Items.Add("历史", null, delegate { ShowPast(); }); menu.Items.Add("设置", null, delegate { OpenDesk(); }); var figure = new Forms.ToolStripMenuItem("显示小人", null, delegate { set.Pet = !set.Pet; set.Save(); ShowPet(); desk.Fill(); }); menu.Items.Add(figure); menu.Items.Add(new Forms.ToolStripSeparator()); menu.Items.Add("退出", null, delegate { Leave(); });
-        menu.Opening += delegate { one.Text = "问屏幕（" + SetView.KeyName(set.Mod, set.Vk) + "）"; last.Enabled = talk.Count > 0; figure.Checked = set.Pet; pet.CanTop = false; }; menu.Closed += delegate { pet.CanTop = true; }; pet.Menu += () => { front = Native.GetForegroundWindow(); Native.SetForegroundWindow(hook.Handle); menu.Show(Forms.Cursor.Position); }; // 先拿到焦点，点别处菜单才会自己收起
+        hook = new HwndSource(new HwndSourceParameters("Asking") { Width = 0, Height = 0, WindowStyle = 0 }); hook.AddHook((IntPtr h, int m, IntPtr w, IntPtr l, ref bool done) => { if (m == 0x312) { done = true; Start(); } return IntPtr.Zero; });
+        using (var i = typeof(Hub).Assembly.GetManifestResourceStream("app.ico")) tray.Icon = new System.Drawing.Icon(i, Forms.SystemInformation.SmallIconSize); tray.Text = "Asking"; tray.MouseClick += (o, e) => { if (e.Button == Forms.MouseButtons.Left) OpenDesk(); };
+        menu = new Forms.ContextMenuStrip(); var one = menu.Items.Add("提问", null, delegate { Later(Start); }); var last = menu.Items.Add("上次的答案", null, delegate { ShowAnswer(); }); menu.Items.Add("历史", null, delegate { ShowPast(); }); menu.Items.Add("设置", null, delegate { OpenDesk(); }); var figure = new Forms.ToolStripMenuItem("显示小人", null, delegate { set.Pet = !set.Pet; set.Save(); ShowPet(); desk.Fill(); }); menu.Items.Add(figure); menu.Items.Add(new Forms.ToolStripSeparator()); menu.Items.Add("退出", null, delegate { Leave(); });
+        menu.Opening += delegate { one.Text = "提问（" + SetView.KeyName(set.Mod, set.Vk) + "）"; last.Enabled = talk.Count > 0; figure.Checked = set.Pet; pet.CanTop = false; }; menu.Closed += delegate { pet.CanTop = true; }; pet.Menu += () => { front = Native.GetForegroundWindow(); Native.SetForegroundWindow(hook.Handle); menu.Show(Forms.Cursor.Position); }; // 先拿到焦点，点别处菜单才会自己收起
         tray.ContextMenuStrip = menu;
     }
     public void Open() {
@@ -79,11 +79,11 @@ class Hub {
     void Cut() { if (job == null) return; job.Cancel(); job = null; paint.Stop(); talk[talk.Count - 1].Note = "停下了。"; Keep(); }
 
     public void OpenDesk() {
-        if (deskWin == null) { deskWin = new Sheet(desk, "问屏幕 设置") { SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterScreen }; }
+        if (deskWin == null) { deskWin = new Sheet(desk, "Asking 设置") { SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterScreen }; }
         desk.Fill(); deskWin.Show(); deskWin.Activate();
     }
 
-    /// 截屏，进入圈画和提问。只截鼠标所在的那块屏幕
+    /// 截屏，进入框选和提问。只截鼠标所在的那块屏幕
     public void Start() {
         if (ask != null) { ask.Activate(); return; }
         if (!set.Ready) { OpenDesk(); desk.Tell("先把接口填好，再来问。", Look.Bad); return; }
@@ -91,23 +91,22 @@ class Hub {
         var r = Forms.Screen.FromPoint(Forms.Cursor.Position).Bounds; GdiBitmap shot;
         try { shot = Grab(r); } catch (System.ComponentModel.Win32Exception) { if (had) answerWin.Show(); ShowPet(); return; } // 锁屏时截不了
         view = new AskView(shot, scale, set); var mine = view;
-        ask = new Window { Title = "问屏幕", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Topmost = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = r.X / scale, Top = r.Y / scale, Width = r.Width / scale, Height = r.Height / scale, Content = view, Background = Brushes.Black };
+        ask = new Window { Title = "Asking", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Topmost = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = r.X / scale, Top = r.Y / scale, Width = r.Width / scale, Height = r.Height / scale, Content = view, Background = Brushes.Black };
         var win = ask; ask.SourceInitialized += delegate { Native.SetWindowPos(new WindowInteropHelper(win).Handle, IntPtr.Zero, r.X, r.Y, r.Width, r.Height, 0x14); };
         Action close = () => { ask = null; view = null; win.Close(); ShowPet(); if (before != IntPtr.Zero) Native.SetForegroundWindow(before); };
         view.Cancel += () => { close(); shot.Dispose(); if (had) answerWin.Show(); };
         view.Send += async q => {
-            bool only = mine.Only.IsChecked == true; webNow = mine.Web.IsChecked == true; var marks = mine.Strokes.ToList(); var crops = mine.Crops(); bool whole = marks.Count == 0 || !only;
-            var area = Marks.Regions(marks, shot.Size).FirstOrDefault(); close(); Cut();
-            var t = new Turn { Question = q, Whole = whole }; talk.Clear(); talk.Add(t); var rec = now = new Record(); answer.Reset(); answer.Begin(t, crops); doing = "正在看…"; answer.Working(true, doing);
-            Place(r, area); ShowAnswer(); t.Pictures = await Task.Run(() => { using (shot) { rec.Pictures = Pictures.Small(shot, marks); return Pictures.Build(shot, marks, only); } }); if (talk.Count == 1 && talk[0] == t) Run();
+            webNow = mine.Web.IsChecked == true; var box = mine.Box; var marks = mine.Strokes.ToList(); var crops = mine.Crops(); bool whole = mine.All.IsChecked == true; close(); Cut();
+            var t = new Turn { Question = q, Whole = whole, Marked = marks.Count > 0 }; talk.Clear(); talk.Add(t); var rec = now = new Record(); answer.Reset(); answer.Begin(t, crops); doing = whole || box != null ? "正在看…" : "正在想…"; answer.Working(true, doing);
+            Place(r, box ?? System.Drawing.Rectangle.Empty); ShowAnswer(); t.Pictures = await Task.Run(() => { using (shot) { rec.Pictures = Pictures.Small(shot, box, marks); return Pictures.Build(shot, box, marks, whole); } }); if (talk.Count == 1 && talk[0] == t) Run();
         };
         ask.Closing += (o, e) => { if (ask == win) { ask = null; view = null; ShowPet(); } }; // Alt+F4
         ask.Show(); ask.Activate(); Native.SetForegroundWindow(new WindowInteropHelper(ask).Handle); view.Input.Focus();
     }
-    /// 答案放右边；圈的地方在右边时就放左边，不挡住
+    /// 答案放右边；框的地方在右边时就放左边，不挡住
     void Place(System.Drawing.Rectangle screen, System.Drawing.Rectangle area) {
         if (answerWin == null) {
-            answerWin = new Sheet(pages, "问屏幕") { Topmost = true, ShowInTaskbar = false, ShowActivated = false, Width = set.Wide + Sheet.Edge * 2, Height = set.High + Sheet.Edge * 2, WindowStartupLocation = WindowStartupLocation.Manual };
+            answerWin = new Sheet(pages, "Asking") { Topmost = true, ShowInTaskbar = false, ShowActivated = false, Width = set.Wide + Sheet.Edge * 2, Height = set.High + Sheet.Edge * 2, WindowStartupLocation = WindowStartupLocation.Manual };
             var grip = new System.Windows.Controls.Primitives.Thumb { Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(Sheet.Edge), Cursor = Cursors.SizeNWSE, Opacity = 0 }; ((Grid)answerWin.Content).Children.Add(grip);
             grip.DragDelta += (o, e) => { answerWin.Width = Math.Max(380, answerWin.Width + e.HorizontalChange); answerWin.Height = Math.Max(340, answerWin.Height + e.VerticalChange); };
             grip.DragCompleted += delegate { set.Wide = answerWin.Width - Sheet.Edge * 2; set.High = answerWin.Height - Sheet.Edge * 2; set.Save(); };
@@ -136,11 +135,11 @@ static class Program {
         Native.SetProcessDPIAware(); using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) if (g.DpiX <= 96) Look.Mode = TextFormattingMode.Display;
         System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; // TLS 1.2
         bool first, made;
-        using (var one = new Mutex(true, "Local\\AskScreen", out first)) using (var knock = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\AskScreenKnock", out made)) {
+        using (var one = new Mutex(true, "Local\\Asking", out first)) using (var knock = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\AskingKnock", out made)) {
             if (!first) { knock.Set(); return; } // 已经开着，就让它把设置打开
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var hub = new Hub(Settings.Load());
             var wait = ThreadPool.RegisterWaitForSingleObject(knock, (o, late) => app.Dispatcher.BeginInvoke((Action)hub.OpenDesk), null, -1, false);
-            app.DispatcherUnhandledException += (o, e) => { e.Handled = true; MessageBox.Show("出错了：" + e.Exception.Message, "问屏幕"); };
+            app.DispatcherUnhandledException += (o, e) => { e.Handled = true; MessageBox.Show("出错了：" + e.Exception.Message, "Asking"); };
             app.Exit += delegate { wait.Unregister(null); hub.Shut(); }; hub.Open(); app.Run();
         }
     }

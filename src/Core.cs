@@ -18,7 +18,7 @@ class UserError : Exception { public UserError(string m) : base(m) { } }
 class Settings {
     public string Format = "openai", Url = "", Model = "", Lock = ""; // Format：openai 或 anthropic
     public int Mod = 2, Vk = 0x78; // Ctrl+F9
-    public bool Search = true, OnlyCircled = false, Think = true;
+    public bool Search = true, Whole = false, Think = true; // Whole：默认带上整个屏幕
     public bool Pet = true, PetMoved = false; public double PetX, PetY; // 桌面小人：显不显示、拖到了哪
     public int Size = 1;
     public string Coin = "CNY"; // 金额用什么货币显示：CNY 或 USD
@@ -58,7 +58,7 @@ class Turn {
     public string Question = "";
     public List<string> Pictures = new List<string>(); // data: 地址，按发送顺序
     public bool Whole;                                 // 第一张是整个屏幕
-    public bool Lost, Think;                           // Lost：从历史里找回来的，当时的图已经没有了；Think：回答时开着思考
+    public bool Marked, Lost, Think;                   // Marked：框里还圈了重点；Lost：从历史里找回来的，当时的图已经没有了；Think：回答时开着思考
     public List<Source> Sources = new List<Source>();
     public object Calls;                               // OpenAI 格式：接口要求原样带回去的搜索记录
     public ArrayList Raw = new ArrayList(), Blocks;    // Anthropic 格式：正在收的内容块；完整答完后，追问时原样带回去的
@@ -84,8 +84,8 @@ class Client {
     public Func<Uri, bool> DeepSeek = u => u.Host == "api.deepseek.com"; // OpenAI 格式没有统一的联网搜索，只认得它家自带的
     public Client(Settings s) { set = s; http.DefaultRequestHeaders.ExpectContinue = false; }
 
-    const string Role = "你是用户屏幕上的助手。用户按下快捷键时，当时的屏幕会作为图片发给你，再问一个问题。\n"
-        + "准确比快重要。先看清图里和问题有关的细节，想清楚、核对过再回答。\n"
+    const string Role = "你是用户电脑上的助手。用户有时只是提问，有时会附上屏幕的截图。没有附图时你看不到屏幕；要看了才能答，就请用户框选一下再问。\n"
+        + "准确比快重要。有图就先看清图里和问题有关的细节，想清楚、核对过再回答。\n"
         + "结论要和看到的细节对得上。用户给的线索优先当真；对不上时，说清哪里对不上，不要直接否定。\n"
         + "没有把握就说出来：最可能是什么、为什么、还可能是什么。看不清就直说，不要编。\n"
         + "只写结论和必要的理由，不写反复核对的过程，也不要复述问题。说人话，尽量简短；要分步骤时再分步骤。\n"
@@ -116,9 +116,9 @@ class Client {
 
     static object Content(Turn t, bool anthropic) {
         if (t.Pictures.Count == 0) return t.Lost ? "（当时附了屏幕的图，现在已经看不到了，只剩下面的文字。）\n" + t.Question : t.Question;
-        string tell = !t.Whole ? "图是我在屏幕上圈出来的部分。"
+        string ink = t.Marked ? "橙色的线是我随手画的，圈的是重点。" : ""; string tell = !t.Whole ? "图是我从屏幕上框选截下来的。" + ink
             : t.Pictures.Count == 1 ? "图是我现在的整个屏幕。"
-            : "第 1 张图是我现在的整个屏幕，橙色笔迹是我圈的；后面的图是圈住的部分，放大过。我问的多半是圈住的地方。";
+            : "第 1 张图是我现在的整个屏幕，橙色方框是我框选的地方；第 2 张图是框里的内容，放大过。" + ink + "我问的多半是框里的内容。";
         var parts = new List<object> { Map("type", "text", "text", "（" + tell + "）\n" + t.Question) };
         foreach (string p in t.Pictures) {
             int a = p.IndexOf(';'), b = p.IndexOf(','); // data:image/png;base64,……
@@ -186,7 +186,7 @@ class Client {
         if (code == 401 || code == 403) return "接口不认这个 Key（" + code + "），去设置里看一下。";
         if (code == 402) return "接口说余额不够了（402）。";
         if (code == 404) return "接口说找不到，检查接口格式、地址和模型名（404）";
-        if (code == 413) return "图太大，接口不收（413）。圈一小块，再打开“只发圈里的”试试。";
+        if (code == 413) return "图太大，接口不收（413）。框小一点，关掉“整个屏幕”试试。";
         if (code == 429) return "问得太快或额度不够（429），等一会儿再试。";
         if (pictures && (code == 400 || code == 415 || code == 422)) return "接口没收下，这个模型可能看不了图（" + code + "）";
         return code >= 500 ? "接口那边出错了（" + code + "），等一会儿再试。" : "接口出错了（" + code + "）";

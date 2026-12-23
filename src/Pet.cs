@@ -20,7 +20,7 @@ class Pet : Window {
     /// scale：一个界面单位等于几个屏幕像素
     public Pet(double scale) {
         this.scale = scale; var pic = new BitmapImage(); using (var s = typeof(Pet).Assembly.GetManifestResourceStream("pet.png")) { pic.BeginInit(); pic.CacheOption = BitmapCacheOption.OnLoad; pic.StreamSource = s; pic.EndInit(); } pic.Freeze();
-        Title = "问屏幕 小人"; WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false; Topmost = true; Focusable = false; WindowStartupLocation = WindowStartupLocation.Manual;
+        Title = "Asking 小人"; WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false; Topmost = true; Focusable = false; WindowStartupLocation = WindowStartupLocation.Manual;
         Height = Tall; Width = Math.Ceiling(Tall * pic.PixelWidth / pic.PixelHeight); Cursor = Cursors.Hand;
         face = new Image { Source = pic, Stretch = Stretch.Uniform }; RenderOptions.SetBitmapScalingMode(face, BitmapScalingMode.HighQuality);
         Content = face;

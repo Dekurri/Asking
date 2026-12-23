@@ -64,7 +64,7 @@ static class Look {
         try { var s = new BitmapImage(); s.BeginInit(); s.CacheOption = BitmapCacheOption.OnLoad; s.StreamSource = new System.IO.MemoryStream(Convert.FromBase64String(data.Substring(data.IndexOf(',') + 1))); s.EndInit(); s.Freeze(); return s; }
         catch (Exception) { return null; }
     }
-    /// 圈住的部分，做成一小块。鼠标放上去看大的
+    /// 框住的部分，做成一小块。鼠标放上去看大的
     public static UIElement Thumb(ImageSource s, double high) {
         double w = Math.Max(30, Math.Min(150, s.Width / s.Height * (high - 2)));
         return new Border { ToolTip = new Image { Source = s, MaxWidth = 520, MaxHeight = 400, StretchDirection = StretchDirection.DownOnly }, Height = high, Width = w + 2, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1.2), BorderBrush = Mark, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Background = new ImageBrush(s) { Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Left } };
@@ -132,74 +132,91 @@ static class Prose {
     public static string Plain(string s) { return Regex.Replace(Regex.Replace(s, @"\*\*(?=\S)(.+?)(?<=\S)\*\*", "$1"), @"(?m)^\s*#{1,6}\s+", "").Trim(); }
 }
 
-/// 定住的画面 + 圈画 + 输入框
+/// 定住的画面 + 框选、圈重点 + 输入框
 class AskView : Grid {
     public readonly GdiBitmap Shot; public readonly List<IList<PointF>> Strokes = new List<IList<PointF>>();
-    public readonly TextBox Input; public readonly CheckBox Only, Web; public readonly StackPanel Thumbs = new StackPanel { Orientation = Orientation.Horizontal }; public readonly Border Panel;
+    public readonly TextBox Input; public readonly CheckBox All, Web; public readonly StackPanel Thumbs = new StackPanel { Orientation = Orientation.Horizontal }; public readonly Border Panel;
     public event Action<string> Send; public event Action Cancel;
-    readonly double scale; readonly BitmapSource image; readonly Canvas ink = new Canvas(); readonly Path dim = new Path { Fill = Look.B(0x75131B26) }; readonly TextBlock tip, keys; readonly TranslateTransform shift = new TranslateTransform();
-    Polyline line; List<PointF> stroke; bool inkLast; Point? grab;
+    readonly double scale; readonly BitmapSource image; readonly Canvas ink = new Canvas(); readonly Path dim = new Path { Fill = Look.B(0x75131B26) }; readonly Rectangle edge = new Rectangle { Stroke = Look.Mark, StrokeThickness = 1.5, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top }; readonly TextBlock tip, keys, ghost; readonly StackPanel chips = new StackPanel { Orientation = Orientation.Horizontal }; readonly bool blank; readonly TranslateTransform shift = new TranslateTransform();
+    Polyline line; List<PointF> stroke; PointF? corner; System.Drawing.Rectangle trial; bool inkLast, moved; Point? grab;
+    public System.Drawing.Rectangle? Box { get; private set; } // 框住的地方，屏幕像素；null 就是没框
 
     /// scale：一个界面单位等于几个屏幕像素
     public AskView(GdiBitmap shot, double scale, Settings set) {
-        Shot = shot; this.scale = scale; image = Look.Source(shot); Width = shot.Width / scale; Height = shot.Height / scale; ClipToBounds = true; Background = Brushes.Black; Cursor = Cursors.Pen;
+        Shot = shot; this.scale = scale; image = Look.Source(shot); Width = shot.Width / scale; Height = shot.Height / scale; ClipToBounds = true; Background = Brushes.Black; Cursor = Cursors.Cross; blank = global::Shot.Blank(shot);
         TextElement.SetFontFamily(this, Look.Font); TextElement.SetForeground(this, Look.Ink); TextOptions.SetTextFormattingMode(this, Look.Mode); UseLayoutRounding = true;
         var pic = new Image { Source = image, Width = Width, Height = Height, Stretch = Stretch.Fill }; RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.NearestNeighbor);
-        Children.Add(pic); Children.Add(dim); Children.Add(ink);
-        tip = Look.Text(global::Shot.Blank(shot) ? "画面是一片纯色，可能没截到。游戏请改成“无边框窗口”再试" : "按住鼠标随手圈出想问的地方，也可以不圈直接问", 13, Brushes.White); tip.HorizontalAlignment = HorizontalAlignment.Center; tip.VerticalAlignment = VerticalAlignment.Top; tip.Margin = new Thickness(0, 16, 0, 0);
+        Children.Add(pic); Children.Add(dim); Children.Add(edge); Children.Add(ink);
+        tip = Look.Text("", 13, Brushes.White); tip.HorizontalAlignment = HorizontalAlignment.Center; tip.VerticalAlignment = VerticalAlignment.Top; tip.Margin = new Thickness(0, 16, 0, 0);
         keys = Look.Text("", 13, Brushes.White); keys.HorizontalAlignment = HorizontalAlignment.Center; keys.VerticalAlignment = VerticalAlignment.Bottom; keys.Margin = new Thickness(0, 0, 0, 16);
         foreach (var t in new[] { tip, keys }) { t.IsHitTestVisible = false; t.Effect = new DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.7 }; Children.Add(t); }
 
         Input = new TextBox { FontSize = 17, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, CaretBrush = Look.Mark, VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 38, MaxHeight = 130, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Cursor = Cursors.IBeam, MaxLength = 4000 };
         Input.Resources.Add(typeof(ScrollBar), Look.Bar); Input.TextChanged += delegate { inkLast = false; }; PreviewKeyDown += Keys;
-        Only = Look.Switch("只发圈里的", set.OnlyCircled); Only.Margin = new Thickness(0, 0, 18, 0); bool can = new Client(set).CanSearch; Web = Look.Switch("联网搜索", can && set.Search); Web.IsEnabled = can; if (!can) { Web.ToolTip = "现在用的接口没有自带联网搜索"; ToolTipService.SetShowOnDisabled(Web, true); } Web.Margin = new Thickness(0, 0, 14, 0);
-        var chips = new StackPanel { Orientation = Orientation.Horizontal };
+        All = Look.Switch("整个屏幕", set.Whole); All.ToolTip = "把整个屏幕也发过去"; All.Margin = new Thickness(0, 0, 18, 0); All.Click += delegate { Refresh(); Input.Focus(); }; bool can = new Client(set).CanSearch; Web = Look.Switch("联网搜索", can && set.Search); Web.IsEnabled = can; if (!can) { Web.ToolTip = "现在用的接口没有自带联网搜索"; ToolTipService.SetShowOnDisabled(Web, true); } Web.Margin = new Thickness(0, 0, 14, 0);
         foreach (string c in new[] { "解释一下", "总结", "怎么解决" }) { string word = c; var b = Look.Button("Chip", c, () => Go(word)); b.FontSize = 13; b.Margin = new Thickness(0, 0, 8, 0); chips.Children.Add(b); }
-        var bottom = Look.Ends(chips, Look.Row(Only, Web, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null)))); bottom.Margin = new Thickness(0, 12, 0, 0);
+        var bottom = Look.Ends(chips, Look.Row(All, Web, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null)))); bottom.Margin = new Thickness(0, 12, 0, 0);
         var top = new DockPanel(); Thumbs.VerticalAlignment = VerticalAlignment.Center; top.Children.Add(Thumbs);
         var cross = Look.Button("Plain", "×", Quit); cross.FontSize = 20; cross.ToolTip = "退出，什么都不发"; cross.VerticalAlignment = VerticalAlignment.Top; cross.Margin = new Thickness(8, 0, -4, 0); DockPanel.SetDock(cross, Dock.Right); top.Children.Add(cross);
-        var ghost = Look.Text("想问什么？", 17, Look.B(0xFF9A9EA8)); ghost.IsHitTestVisible = false; ghost.Margin = new Thickness(3, 0, 0, 0); Input.TextChanged += delegate { ghost.Visibility = Input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; };
+        ghost = Look.Text("", 17, Look.B(0xFF9A9EA8)); ghost.IsHitTestVisible = false; ghost.Margin = new Thickness(3, 0, 0, 0); Input.TextChanged += delegate { ghost.Visibility = Input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; };
         var field = new Grid(); field.Children.Add(ghost); field.Children.Add(Input); top.Children.Add(field);
         var body = new StackPanel { Margin = new Thickness(18, 14, 16, 14) }; body.Children.Add(top); body.Children.Add(bottom);
         Panel = new Border { Child = Sheet.Frame(body), Width = Math.Min(784, Width - 20), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, Math.Min(70, Height / 12)), RenderTransform = shift, Cursor = Cursors.Arrow };
         Children.Add(Panel); Refresh();
-        // 输入框挡住要圈的地方时，按着它的空白处可以挪开
-        Panel.MouseLeftButtonDown += (o, e) => { grab = e.GetPosition(this); Panel.CaptureMouse(); e.Handled = true; };
+        // 输入框挡住要看的地方时，按着它的空白处可以挪开
+        Panel.MouseLeftButtonDown += (o, e) => { moved = true; grab = e.GetPosition(this); Panel.CaptureMouse(); e.Handled = true; };
         Panel.MouseMove += (o, e) => { if (grab == null) return; var p = e.GetPosition(this); shift.X += p.X - grab.Value.X; shift.Y += p.Y - grab.Value.Y; grab = p; };
         Panel.MouseLeftButtonUp += (o, e) => { grab = null; Panel.ReleaseMouseCapture(); e.Handled = true; };
         MouseLeftButtonDown += (o, e) => { CaptureMouse(); Down(e.GetPosition(this)); };
-        MouseMove += (o, e) => { if (stroke != null) Drag(e.GetPosition(this)); };
+        MouseMove += (o, e) => { var p = e.GetPosition(this); if (stroke != null || corner != null) Drag(p); else Cursor = Inside(Pixel(p)) ? Cursors.Pen : Cursors.Cross; };
         MouseLeftButtonUp += (o, e) => { ReleaseMouseCapture(); Up(); };
         LostMouseCapture += delegate { Up(); };
     }
     PointF Pixel(Point p) { return new PointF((float)Math.Max(0, Math.Min(Shot.Width - 1, p.X * scale)), (float)Math.Max(0, Math.Min(Shot.Height - 1, p.Y * scale))); }
+    bool Inside(PointF q) { return Box != null && Box.Value.Contains((int)q.X, (int)q.Y); }
+    Rect Area(System.Drawing.Rectangle r) { return new Rect(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale); }
+    /// 在框里按下是圈重点，在框外按下是框一块新的
     public void Down(Point p) {
-        stroke = new List<PointF> { Pixel(p) }; line = new Polyline { Stroke = Look.Mark, StrokeThickness = 3.5, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, IsHitTestVisible = false };
-        line.Points.Add(p); ink.Children.Add(line); Panel.Opacity = 0.35;
+        var q = Pixel(p); Panel.Opacity = 0.35; if (!Inside(q)) { corner = q; trial = System.Drawing.Rectangle.Empty; return; }
+        stroke = new List<PointF> { q }; line = new Polyline { Stroke = Look.Mark, StrokeThickness = 3.5, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, IsHitTestVisible = false };
+        line.Points.Add(p); ink.Children.Add(line);
     }
-    public void Drag(Point p) { var q = Pixel(p); stroke.Add(q); line.Points.Add(new Point(q.X / scale, q.Y / scale)); }
+    public void Drag(Point p) {
+        var q = Pixel(p); if (corner != null) { trial = Marks.Box(corner.Value, q, Shot.Size); Paint(trial); ink.Visibility = Visibility.Hidden; return; }
+        var b = Box.Value; q = new PointF(Math.Max(b.Left, Math.Min(b.Right - 1, q.X)), Math.Max(b.Top, Math.Min(b.Bottom - 1, q.Y))); stroke.Add(q); line.Points.Add(new Point(q.X / scale, q.Y / scale)); // 画出框就贴着边
+    }
     public void Up() {
-        if (stroke == null) return; var s = stroke; stroke = null; Panel.Opacity = 1;
-        if (Marks.Tiny(s)) ink.Children.Remove(line); else { Strokes.Add(s); inkLast = true; }
-        Refresh(); Input.Focus();
+        if (corner != null) { corner = null; if (!Marks.Small(trial)) { Box = trial; Strokes.Clear(); ink.Children.Clear(); inkLast = true; Clear(); } }
+        else if (stroke != null) { var s = stroke; stroke = null; if (Marks.Tiny(s)) ink.Children.Remove(line); else { Strokes.Add(s); inkLast = true; } }
+        else return;
+        Panel.Opacity = 1; ink.Visibility = Visibility.Visible; Refresh(); Input.Focus();
     }
+    /// 输入框正好压在框上时，挪到上面去。用户自己挪过就不动了
+    void Clear() {
+        if (moved) return; double tall = Panel.ActualHeight, gap = Math.Min(70, Height / 12); var b = Area(Box.Value); bool hit = b.Bottom > Height - gap - tall && b.Right > (Width - Panel.Width) / 2 && b.Left < (Width + Panel.Width) / 2, top = hit && b.Top > tall + 50;
+        Panel.VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Bottom; Panel.Margin = top ? new Thickness(0, 40, 0, 0) : new Thickness(0, 0, 0, gap);
+    }
+    /// 先撤圈的线，再撤框
     public bool Undo() {
-        if (Strokes.Count == 0) return false; Strokes.RemoveAt(Strokes.Count - 1); ink.Children.RemoveAt(ink.Children.Count - 1); inkLast = Strokes.Count > 0; Refresh(); return true;
+        if (Strokes.Count > 0) { Strokes.RemoveAt(Strokes.Count - 1); ink.Children.RemoveAt(ink.Children.Count - 1); } else if (Box != null) Box = null; else return false;
+        inkLast = Box != null; Refresh(); return true;
+    }
+    /// 有没有图要发。没有就是单纯提问
+    public bool Sees { get { return Box != null || All.IsChecked == true; } }
+    void Paint(System.Drawing.Rectangle? r) {
+        Geometry g = new RectangleGeometry(new Rect(0, 0, Width, Height)); edge.Visibility = r == null || r.Value.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
+        if (edge.Visibility == Visibility.Visible) { var a = Area(r.Value); g = Geometry.Combine(g, new RectangleGeometry(a), GeometryCombineMode.Exclude, null); edge.Margin = new Thickness(a.X, a.Y, 0, 0); edge.Width = a.Width; edge.Height = a.Height; }
+        g.Freeze(); dim.Data = g; dim.Opacity = All.IsChecked == true ? 0.3 : 1; // 亮着的就是要发的
     }
     void Refresh() {
-        Geometry g = new RectangleGeometry(new Rect(0, 0, Width, Height));
-        foreach (var s in Strokes) {
-            Geometry hole;
-            if (Marks.Closed(s)) { var f = new PathFigure(new Point(s[0].X / scale, s[0].Y / scale), new PathSegment[] { new PolyLineSegment(s.Skip(1).Select(p => new Point(p.X / scale, p.Y / scale)), false) }, true); hole = new PathGeometry(new[] { f }, FillRule.Nonzero, null); }
-            else { var r = Marks.Region(s, Shot.Size); hole = new RectangleGeometry(new Rect(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale), 8, 8); }
-            g = Geometry.Combine(g, hole, GeometryCombineMode.Exclude, null);
-        }
-        g.Freeze(); dim.Data = g; Thumbs.Children.Clear();
-        foreach (var c in Crops().Take(3)) Thumbs.Children.Add(Look.Thumb(c, 36));
-        bool any = Strokes.Count > 0; Thumbs.Visibility = Only.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        keys.Text = "Enter 发送" + (any ? "　　Ctrl+Z 撤销一笔" : "") + "　　Esc 退出，什么都不发";
+        Paint(Box); Thumbs.Children.Clear(); foreach (var c in Crops()) Thumbs.Children.Add(Look.Thumb(c, 36));
+        Thumbs.Visibility = Box != null ? Visibility.Visible : Visibility.Collapsed; chips.Visibility = Sees ? Visibility.Visible : Visibility.Hidden;
+        ghost.Text = Sees ? "想问什么？不打字直接发，就是“解释一下”" : "想问什么？";
+        tip.Text = blank ? "画面是一片纯色，可能没截到。游戏请改成“无边框窗口”再试" : Box == null ? "拖一个框，选出想问的地方；不框就是单纯提问" : "在框里可以圈出重点；在框外重新拖，就换个地方";
+        keys.Text = "Enter 发送" + (Strokes.Count > 0 ? "　　Ctrl+Z 撤销一笔" : Box != null ? "　　Ctrl+Z 取消框选" : "") + "　　Esc 退出，什么都不发";
     }
-    public List<ImageSource> Crops() { return Marks.Regions(Strokes, Shot.Size).Take(4).Select(r => { var c = new CroppedBitmap(image, new Int32Rect(r.X, r.Y, r.Width, r.Height)); c.Freeze(); return (ImageSource)c; }).ToList(); }
+    /// 框住的部分，带着圈画的线
+    public List<ImageSource> Crops() { var o = new List<ImageSource>(); if (Box != null) using (var c = Pictures.Crop(Shot, Box.Value, Strokes)) o.Add(Look.Source(c)); return o; }
     /// 按键。输入法正在选字时，Enter 和 Esc 归输入法，不会走到这里
     void Keys(object o, KeyEventArgs e) {
         if (e.Key == Key.Enter && !(Keyboard.FocusedElement is Button)) { if (Look.Shift) { int at = Input.SelectionStart; Input.SelectedText = "\n"; Input.Select(at + 1, 0); } else Go(null); e.Handled = true; }
@@ -207,10 +224,10 @@ class AskView : Grid {
         else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && (inkLast || Input.Text.Length == 0)) e.Handled = Undo();
     }
     public void Quit() { if (Cancel != null) Cancel(); }
-    /// word：点了哪个常用问题。已经打了字的话，一起带上
+    /// word：点了哪个常用问题。已经打了字的话，一起带上。有图又没打字，就是让它解释
     public void Go(string word) {
         string s = Input.Text.Trim(); if (word != null) s = s.Length == 0 ? word : word + "：" + s;
-        if (s.Length == 0) { Input.Focus(); return; } if (Send != null) Send(s);
+        if (s.Length == 0 && Sees) s = "解释一下"; if (s.Length == 0) { Input.Focus(); return; } if (Send != null) Send(s);
     }
 }
 
@@ -226,7 +243,7 @@ class AnswerView : Grid {
         var cross = Look.Button("Plain", "×", () => { if (Close != null) Close(); }); cross.FontSize = 19; cross.ToolTip = "收起";
         var fresh = Look.Button("Plain", "新问题", () => { if (New != null) New(); }); fresh.FontSize = 13; fresh.ToolTip = "重新截一次屏幕再问";
         var old = Look.Button("Plain", "历史", () => { if (Old != null) Old(); }); old.FontSize = 13; old.ToolTip = "以前问过的";
-        var head = Look.Ends(Look.Text("问屏幕", 13, Look.Mute), Look.Row(old, fresh, cross)); head.Margin = new Thickness(20, 7, 8, 7);
+        var head = Look.Ends(Look.Text("Asking", 13, Look.Mute), Look.Row(old, fresh, cross)); head.Margin = new Thickness(20, 7, 8, 7);
         Children.Add(Look.At(new Border { Child = head, BorderBrush = Look.Line, BorderThickness = new Thickness(0, 0, 0, 1), Background = Brushes.Transparent, Cursor = Cursors.SizeAll }, 0, 0));
         scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }; scroll.Resources.Add(typeof(ScrollBar), Look.Bar);
         scroll.PreviewMouseWheel += (o, e) => { scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * 0.6); e.Handled = true; }; Children.Add(Look.At(scroll, 1, 0));
@@ -242,10 +259,10 @@ class AnswerView : Grid {
         var field = new Grid(); field.Children.Add(ghost); field.Children.Add(Input); var line = Look.Ends(field, send); line.Margin = new Thickness(12, 6, 7, 6);
         Children.Add(Look.At(new Border { Child = line, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Look.Line, Background = Brushes.White, Margin = new Thickness(16, 0, 16, 16) }, 3, 0)); Working(false, "");
     }
-    const string Near = "接着问，它记得刚才那张图", Far = "接着问，它只记得文字，看不到当时的图";
+    const string Plain = "接着问", Near = "接着问，它记得刚才那张图", Far = "接着问，它只记得文字，看不到当时的图";
     /// 打开以前的对话
     public void Load(Record r, IList<Turn> talk) {
-        Reset(); ghost.Text = Far; for (int i = 0; i < talk.Count; i++) { Begin(talk[i], i > 0 ? null : r.Pictures.Select(Look.Open).Where(p => p != null)); Finish(null); } scroll.UpdateLayout(); scroll.ScrollToTop();
+        Reset(); for (int i = 0; i < talk.Count; i++) { Begin(talk[i], i > 0 ? null : r.Pictures.Select(Look.Open).Where(p => p != null)); Finish(null); } ghost.Text = r.Turns[0].Seen ? Far : Plain; scroll.UpdateLayout(); scroll.ScrollToTop();
     }
     public string Hint { get { return ghost.Text; } } public void Tell(string s) { cost.Text = s; } public string Told { get { return cost.Text; } }
     /// 接在花费后面：账户还剩多少
@@ -253,9 +270,9 @@ class AnswerView : Grid {
     void Halt() { if (Stop != null) Stop(); }
     public Turn Last { get { return items.Count == 0 ? null : items[items.Count - 1].Turn; } }
     public void Go() { string s = Input.Text.Trim(); if (s.Length == 0 || busy) return; Input.Text = ""; if (Ask != null) Ask(s); }
-    public void Reset() { ghost.Text = Near; Input.Text = ""; items.Clear(); list.Children.Clear(); Working(false, ""); }
+    public void Reset() { ghost.Text = Plain; Input.Text = ""; items.Clear(); list.Children.Clear(); Working(false, ""); }
     public void Begin(Turn t, IEnumerable<ImageSource> crops) {
-        var q = new DockPanel(); foreach (var c in (crops ?? new ImageSource[0]).Take(3)) q.Children.Add(Look.Thumb(c, 32)); q.Children.Add(Look.Text(t.Question, Look.Sizes[set.Size], Look.Ink));
+        var pics = (crops ?? new ImageSource[0]).ToList(); if (items.Count == 0) ghost.Text = t.Whole || pics.Count > 0 ? Near : Plain; var q = new DockPanel(); foreach (var c in pics) q.Children.Add(Look.Thumb(c, 32)); q.Children.Add(Look.Text(t.Question, Look.Sizes[set.Size], Look.Ink));
         list.Children.Add(new Border { Child = q, Background = Look.Soft, CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, items.Count == 0 ? 0 : 14, 6, 12) });
         var box = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, Padding = new Thickness(0), VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, FontSize = Look.Sizes[set.Size], FontFamily = Look.Font, FocusVisualStyle = null, Margin = new Thickness(-5, 0, -5, 0) };
         box.Document.PagePadding = new Thickness(0); box.Document.Blocks.Clear(); var below = new StackPanel(); list.Children.Add(box); list.Children.Add(below); items.Add(new Item { Turn = t, Box = box, Below = below }); scroll.ScrollToEnd();
@@ -309,7 +326,7 @@ class PastView : Grid {
             var r = x; Button item = null; var del = Look.Sure("×", "删掉？", () => { list.Children.Remove(item); if (list.Children.Count == 0) { none.Text = "还没有记录"; clear.Visibility = Visibility.Collapsed; } if (Gone != null) Gone(r); }); del.FontSize = 14; del.ToolTip = "删掉这一条"; DockPanel.SetDock(del, Dock.Right);
             var row = new DockPanel(); row.Children.Add(del); var pic = r.Pictures.Select(Look.Open).FirstOrDefault(p => p != null);
             var hold = new Grid { Width = 72, Margin = new Thickness(0, 0, 12, 0) }; if (pic != null) hold.Children.Add(new Border { Height = 44, CornerRadius = new CornerRadius(7), Background = new ImageBrush(pic) { Stretch = Stretch.UniformToFill }, BorderBrush = Look.Line, BorderThickness = new Thickness(1) });
-            else hold.Children.Add(new Border { Height = 44, CornerRadius = new CornerRadius(7), Background = Look.Soft, Child = new TextBlock { Text = "整屏", FontSize = 12, Foreground = Look.Mute, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } }); row.Children.Add(hold);
+            else hold.Children.Add(new Border { Height = 44, CornerRadius = new CornerRadius(7), Background = Look.Soft, Child = new TextBlock { Text = r.Turns[0].Seen ? "整屏" : "文字", FontSize = 12, Foreground = Look.Mute, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } }); row.Children.Add(hold);
             var q = Look.Text(Regex.Replace(r.Turns[0].Question, @"\s+", " "), 14, Look.Ink); q.TextWrapping = TextWrapping.NoWrap; q.TextTrimming = TextTrimming.CharacterEllipsis;
             var when = Look.Text(Past.Day(r.Local, DateTime.Now) + (r.Turns.Count > 1 ? "　问了 " + r.Turns.Count + " 次" : ""), 12, Look.Mute); when.Margin = new Thickness(0, 4, 0, 0);
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center }; words.Children.Add(q); words.Children.Add(when); row.Children.Add(words);
@@ -350,7 +367,7 @@ class SetView : StackPanel {
         Children.Add(new Border { Height = 1, Background = Look.Line, Margin = new Thickness(10, 5, 0, 16) });
         keySay = Look.Text("点一下，再按新的组合键", 12.5, Look.Mute); keySay.Margin = new Thickness(12, 0, 0, 0); Children.Add(Field("快捷键", Look.Row(hot, keySay)));
         hot.PreviewKeyDown += (o, e) => { e.Handled = true; Pressed(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers); };
-        web = Look.Switch("联网搜索", true); web.Margin = new Thickness(0, 0, 26, 0); only = Look.Switch("只发圈里的", false); web.Click += delegate { set.Search = web.IsChecked == true; set.Save(); }; only.Click += delegate { set.OnlyCircled = only.IsChecked == true; set.Save(); };
+        web = Look.Switch("联网搜索", true); web.Margin = new Thickness(0, 0, 26, 0); only = Look.Switch("带上整个屏幕", false); web.Click += delegate { set.Search = web.IsChecked == true; set.Save(); }; only.Click += delegate { set.Whole = only.IsChecked == true; set.Save(); };
         Children.Add(Field("默认打开", Look.Row(web, only)));
         think = Look.Switch("", true); think.Margin = new Thickness(-7, 0, 12, 0); thinkSay = Look.Text("", 12.5, Look.Mute); think.Click += delegate { set.Think = think.IsChecked == true; set.Save(); }; Children.Add(Field("思考", Look.Row(think, thinkSay)));
         pet = Look.Switch("", true); pet.Margin = new Thickness(-7, 0, 12, 0); pet.Click += delegate { set.Pet = pet.IsChecked == true; set.Save(); if (Pet != null) Pet(); }; Children.Add(Field("桌面小人", Look.Row(pet, Look.Text("点一下提问，拖动挪位置，右键出菜单", 12.5, Look.Mute))));
@@ -361,7 +378,7 @@ class SetView : StackPanel {
     public void Tell(string s, Brush c) { say.Text = s; say.Foreground = c; }
     public string Said { get { return say.Text; } }
     public void Fill() {
-        filling = true; url.Text = set.Url; model.Text = set.Model; key.Password = set.GetKey(); hot.Text = KeyName(set.Mod, set.Vk); web.IsChecked = set.Search; only.IsChecked = set.OnlyCircled; think.IsChecked = set.Think; pet.IsChecked = set.Pet; Know(); size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true; coin[set.Coin == "USD" ? 1 : 0].IsChecked = true;
+        filling = true; url.Text = set.Url; model.Text = set.Model; key.Password = set.GetKey(); hot.Text = KeyName(set.Mod, set.Vk); web.IsChecked = set.Search; only.IsChecked = set.Whole; think.IsChecked = set.Think; pet.IsChecked = set.Pet; Know(); size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true; coin[set.Coin == "USD" ? 1 : 0].IsChecked = true;
         anth.IsChecked = set.Anthropic; open.IsChecked = !set.Anthropic; filling = false;
     }
     /// 思考开关对现在的接口有没有用
