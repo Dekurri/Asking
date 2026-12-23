@@ -153,14 +153,13 @@ static class Test {
     }
 
     static void Figure() {
-        var p = new Pet(1) { Left = 100, Top = 100 }; int tap = 0, held = 0, drop = 0; p.Tapped += () => tap++; p.Held += () => held++; p.Dropped += () => drop++; Func<double, double, System.Windows.Point> at = (x, y) => new System.Windows.Point(x, y);
-        p.Press(at(10, 10)); p.Step(0); p.Release(at(12, 11)); Is("短按，手抖一点也算", tap == 1 && held == 0 && drop == 0 && p.Left == 100);
-        p.Press(at(10, 10)); p.Step(int.MaxValue); Is("时间到就算长按", held == 1 && !p.Filling); p.Release(at(10, 10)); int after = tap;
-        p.Press(at(10, 10)); p.Drag(at(60, 40)); p.Step(int.MaxValue); p.Release(at(60, 40)); Is("拖动不算短按也不算长按", drop == 1 && held == 1 && tap == after && p.Left == 150 && p.Top == 130, tap + " " + held + " " + p.Left);
+        var p = new Pet(1) { Left = 100, Top = 100 }; int tap = 0, drop = 0; p.Tapped += () => tap++; p.Dropped += () => drop++; Func<double, double, System.Windows.Point> at = (x, y) => new System.Windows.Point(x, y);
+        p.Press(at(10, 10)); p.Step(0); p.Release(at(12, 11)); Is("点一下，手抖一点也算", tap == 1 && drop == 0 && p.Left == 100);
+        p.Press(at(10, 10)); p.Drag(at(60, 40)); p.Step(int.MaxValue); p.Release(at(60, 40)); Is("拖动不算点", drop == 1 && tap == 1 && p.Left == 150 && p.Top == 130, tap + " " + p.Left);
         p.Wake(); for (int i = 0; i < 20; i++) p.Step(long.MaxValue / 2 + i); Is("闲着变淡", Math.Abs(p.Shade - Pet.Faint) < 0.01, p.Shade); p.Wake(); Is("碰到就变清楚", p.Shade == 1);
         var two = new[] { new Rect(0, 0, 1920, 1040), new Rect(1920, 0, 1280, 1000) }; Func<double, double, System.Windows.Point> fit = (x, y) => Pet.Fit(new Rect(x, y, 68, 84), two);
         Is("不出屏幕", fit(-50, 5000) == at(0, 956) && fit(500, 300) == at(500, 300)); Is("副屏也能放", fit(2500, 300) == at(2500, 300) && fit(9000, 300) == at(3132, 300));
-        var w = Free1(p); Draw(w, 120, 120, "pet"); p = new Pet(1); p.Press(at(0, 0)); p.Step(290); Is("按着时有进度圈", p.Filling); Draw(Free1(p), 120, 120, "pet-hold");
+        var w = Free1(p); Draw(w, 120, 120, "pet"); 
     }
     /// 把窗口里的内容拿出来画
     static FrameworkElement Free1(Window w) { var c = (FrameworkElement)w.Content; w.Content = null; c.Width = w.Width; c.Height = w.Height; return c; }
@@ -179,7 +178,7 @@ static class Test {
         v.Go(null); Is("空的不发", sent == null); Pen(v, Line(10, 10, 12, 12), k); Is("点一下不留笔迹", v.Strokes.Count == 0);
         Pen(v, Ring(420 * (float)k, 250 * (float)k, 150 * (float)k, 40 * (float)k), k); Pen(v, Line(700 * (float)k, 200 * (float)k, 1000 * (float)k, 202 * (float)k), k); v.Input.Text = "这一段是什么意思？"; Is("圈了：两块小图，开关出来", v.Strokes.Count == 2 && v.Thumbs.Children.Count == 2 && v.Only.Visibility == Visibility.Visible, v.Thumbs.Children.Count); Draw(v, v.Width, v.Height, "ask-marked");
         Is("撤销一笔", v.Undo() && v.Strokes.Count == 1 && v.Thumbs.Children.Count == 1); v.Undo(); Is("撤销完就收起", v.Only.Visibility == Visibility.Collapsed && !v.Undo());
-        v.Go(null); Is("发送打的字", sent == "这一段是什么意思？"); v.Go("总结"); Is("常用问题带上打的字", sent == "总结：这一段是什么意思？"); v.Input.Text = ""; v.Go("总结"); Is("常用问题一点就发", sent == "总结"); v.Quit(); Is("退出", left);
+        v.Go(null); Is("发送打的字", sent == "这一段是什么意思？"); v.Go("总结"); Is("常用问题带上打的字", sent == "总结：这一段是什么意思？"); v.Input.Text = ""; v.Go("总结"); Is("常用问题一点就发", sent == "总结"); Click(Key1(v, "×")); Is("点 × 退出", left); left = false; v.Quit(); Is("退出", left);
         Is("别家接口：联网开关是灰的", !new AskView(shot, k, new Settings { Url = "https://a.com/v1" }).Web.IsEnabled);
 
         var a = new AnswerView(set) { Cost = t => "本次约 $0.0008" }; string more = null, clip = null, open = null; int stops = 0, retries = 0; a.Ask += q => more = q; a.Copied = x => clip = x; a.Open = u => open = u; a.Stop += () => stops++; a.Retry += () => retries++;
@@ -211,12 +210,13 @@ static class Test {
         hub.Open(); Is("启动后打开设置", hub.deskWin.IsVisible); var area = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea; Is("小人在右下角", hub.pet.IsVisible && hub.pet.Left + hub.pet.Width > area.Width * 0.8 / hub.Scale && hub.pet.Top + hub.pet.Height <= area.Bottom / hub.Scale, hub.pet.Left + "," + hub.pet.Top); hub.Start(); Is("没 Key 时不截图，回到设置", hub.ask == null && hub.desk.Said.Contains("接口填好"), hub.desk.Said);
         set.SetKey(KEY); set.Url = f.Url; hub.Start(); Pump(200); Is("截图后进入提问", hub.ask != null && hub.ask.IsVisible && !hub.deskWin.IsVisible); Is("截图时小人不在画面里", !seen && !hub.pet.IsVisible); hub.view.Quit(); Pump(100); Is("退出后小人回来", hub.pet.IsVisible); Is("退出后什么都没发", hub.ask == null && f.Bodies.Count == 0);
         f.Reply = (n, s) => { Fake.Sse(s, Fake.D("第一")); Thread.Sleep(n == 1 ? 1500 : 0); Fake.Raw(s, "data: " + Fake.D("次" + n) + "\n\ndata: " + Fake.Searched + "\n\ndata: [DONE]\n\n"); };
-        var spot = new System.Windows.Point(0, 0); hub.pet.Press(spot); hub.pet.Release(spot); Pump(100); Is("还没有答案，短按就提问", hub.ask != null); hub.view.Quit(); hub.pet.Press(spot); Is("长按提问", Until(() => hub.ask != null, 1500)); hub.pet.Release(spot);
+        var spot = new System.Windows.Point(0, 0); hub.pet.Press(spot); hub.pet.Release(spot); Pump(100); Is("点一下小人就提问", hub.ask != null); Click(Key1(hub.view, "×")); Pump(60); Is("点 × 退出，什么都没发，小人回来", hub.ask == null && f.Bodies.Count == 0 && hub.pet.IsVisible);
+        hub.pet.Press(spot); hub.pet.Release(spot); Pump(100); hub.view.Go("总结"); hub.answerWin.Hide(); Is("还在回答", hub.answer.Busy || Until(() => hub.answer.Busy, 500)); hub.pet.Press(spot); hub.pet.Release(spot); Is("还在写又收起来了：点一下是叫回答案", hub.answerWin.IsVisible && hub.ask == null); Until(() => !hub.answer.Busy, 5000); Past.Delete(null); f.Clear(); hub.Start(); Pump(100);
         Pen(hub.view, Ring(300, 300, 100, 60), 1); hub.view.Go("总结"); Is("答案窗口出来", hub.answerWin.IsVisible && hub.ask == null); Is("第一个字先出来", Until(() => hub.answer.Last.Answer == "第一", 1400), hub.answer.Last.Answer); Is("还在回答", hub.answer.Busy);
         hub.Start(); Pump(60); Is("再问时答案先收起", !hub.answerWin.IsVisible); hub.view.Go("解释一下"); Is("新问题答完", Until(() => !hub.answer.Busy, 5000) && hub.answer.Last.Answer == "第一次2" && hub.answer.Last.Question == "解释一下", hub.answer.Last.Answer + hub.answer.Last.Note);
         Pump(1700); Is("被打断的也留下已写的", Past.Load().Count == 2 && Past.Load()[1].Turns[0].Answer == "第一" && Past.Load()[1].Turns[0].Note == "停下了。" && Past.Load()[1].Pictures.Count == 1, Past.Load().Count); Is("旧回答没串进来", hub.answer.Last.Answer == "第一次2" && hub.answer.Last.Note == ""); Is("新问题不带旧的", !f.Bodies[1].Contains("总结"));
         hub.answer.Input.Text = "接着说"; hub.answer.Go(); Is("追问", Until(() => !hub.answer.Busy, 5000) && hub.answer.Last.Answer == "第一次3" && f.Bodies[2].Contains("解释一下") && f.Bodies[2].Contains("data:image/")); 
-        hub.pet.Press(spot); hub.pet.Release(spot); Is("有答案时短按收起", !hub.answerWin.IsVisible && hub.ask == null); hub.pet.Press(spot); hub.pet.Release(spot); Is("再短按打开", hub.answerWin.IsVisible);
+        hub.pet.Press(spot); hub.pet.Release(spot); Pump(60); Is("有答案时点一下是问新的，答案先收起", !hub.answerWin.IsVisible && hub.ask != null); Click(Key1(hub.view, "×")); Pump(60); Is("退出后答案还在", hub.answerWin.IsVisible && hub.answer.Last.Question == "接着说");
         var kept = Past.Load(); Is("追问存进同一条，没圈就没有图", kept.Count == 2 && kept[0].Turns.Count == 2 && kept[0].Turns[1].Question == "接着说" && kept[0].Pictures.Count == 0);
         hub.ShowPast(); Is("历史列出来", Until(() => hub.past.Count == 2, 3000) && hub.past.IsVisible && !hub.answer.IsVisible); Click(Under(hub.past).OfType<Button>().Where(b => b.Content is DockPanel).ElementAt(1)); Is("打开旧的一条", hub.answer.IsVisible && hub.answer.Last.Question == "总结" && hub.answer.Last.Answer == "第一");
         f.Clear(); hub.answer.Input.Text = "旧的接着问"; hub.answer.Go(); Is("旧的能接着问，只带文字", Until(() => !hub.answer.Busy, 5000) && f.Bodies[0].Contains("现在已经看不到了") && f.Bodies[0].Contains("旧的接着问") && !f.Bodies[0].Contains("data:image")); kept = Past.Load(); Is("接着问的存回原来那条，图还在", kept.Count == 2 && kept[0].Turns.Count == 2 && kept[0].Turns[0].Question == "总结" && kept[0].Pictures.Count == 1);

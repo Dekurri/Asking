@@ -27,7 +27,7 @@ class Hub {
         answer.Ask += q => { var t = new Turn { Question = q }; talk.Add(t); answer.Begin(t, null); Run(); };
         answer.Stop += () => { if (job != null) job.Cancel(); }; answer.New += Start; answer.Close += () => answerWin.Hide(); answer.Retry += () => { answer.Wipe(); Run(); };
         pages.Children.Add(answer); pages.Children.Add(past); Page(false); answer.Old += ShowPast; past.Back += () => Page(false); past.Close += () => answerWin.Hide(); past.Open += Reopen; past.Gone += Forget;
-        pet = new Pet(scale) { ToolTip = null }; pet.Tapped += Tap; pet.Held += Start; pet.Dropped += () => { Settle(new Point(pet.Left, pet.Top)); set.PetMoved = true; set.PetX = pet.Left; set.PetY = pet.Top; set.Save(); }; desk.Pet += ShowPet;
+        pet = new Pet(scale) { ToolTip = null }; pet.Tapped += Tap; pet.Dropped += () => { Settle(new Point(pet.Left, pet.Top)); set.PetMoved = true; set.PetX = pet.Left; set.PetY = pet.Top; set.Save(); }; desk.Pet += ShowPet;
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += Moved;
         desk.Close += () => deskWin.Hide(); desk.Quit += () => Leave();
         paint.Tick += delegate { answer.Refresh(); if (answer.Busy) answer.Working(true, doing + (since.Elapsed.TotalSeconds < 3 ? "" : "　" + (int)since.Elapsed.TotalSeconds + " 秒")); };
@@ -51,8 +51,8 @@ class Hub {
     static void Browse(string url) { Uri to; if (Uri.TryCreate(url, UriKind.Absolute, out to) && (to.Scheme == "https" || to.Scheme == "http")) try { Process.Start(new ProcessStartInfo(to.AbsoluteUri) { UseShellExecute = true }); } catch (Exception) { } }
 
     // ---- 桌面小人 ----
-    /// 短按：答案开着就收起，收着就打开；还没有答案就直接问
-    void Tap() { if (answerWin != null && answerWin.IsVisible) answerWin.Hide(); else if (talk.Count > 0) ShowAnswer(); else Start(); }
+    /// 点一下就提问。只有答案还在写、窗口又收起来了，才是把它叫回来，免得打断
+    void Tap() { if (answer.Busy && !answerWin.IsVisible) ShowAnswer(); else Start(); }
     void Settle(Point p) { p = Pet.Fit(new Rect(p.X, p.Y, pet.Width, pet.Height), Forms.Screen.AllScreens.Select(s => { var r = s.WorkingArea; return new Rect(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale); })); pet.Left = p.X; pet.Top = p.Y; }
     void Home() { var r = Forms.Screen.PrimaryScreen.WorkingArea; Settle(set.PetMoved ? new Point(set.PetX, set.PetY) : new Point(r.Right / scale - pet.Width - 24, r.Bottom / scale - pet.Height - 24)); }
     void Moved(object o, EventArgs e) { pet.Dispatcher.BeginInvoke((Action)Home); } // 换了分辨率或拔了屏幕，别留在外面

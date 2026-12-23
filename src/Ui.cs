@@ -157,6 +157,7 @@ class AskView : Grid {
         foreach (string c in new[] { "解释一下", "总结", "怎么解决" }) { string word = c; var b = Look.Button("Chip", c, () => Go(word)); b.FontSize = 13; b.Margin = new Thickness(0, 0, 8, 0); chips.Children.Add(b); }
         var bottom = Look.Ends(chips, Look.Row(Only, Web, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null)))); bottom.Margin = new Thickness(0, 12, 0, 0);
         var top = new DockPanel(); Thumbs.VerticalAlignment = VerticalAlignment.Center; top.Children.Add(Thumbs);
+        var cross = Look.Button("Plain", "×", Quit); cross.FontSize = 20; cross.ToolTip = "退出，什么都不发"; cross.VerticalAlignment = VerticalAlignment.Top; cross.Margin = new Thickness(8, 0, -4, 0); DockPanel.SetDock(cross, Dock.Right); top.Children.Add(cross);
         var ghost = Look.Text("想问什么？", 17, Look.B(0xFF9A9EA8)); ghost.IsHitTestVisible = false; ghost.Margin = new Thickness(3, 0, 0, 0); Input.TextChanged += delegate { ghost.Visibility = Input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; };
         var field = new Grid(); field.Children.Add(ghost); field.Children.Add(Input); top.Children.Add(field);
         var body = new StackPanel { Margin = new Thickness(18, 14, 16, 14) }; body.Children.Add(top); body.Children.Add(bottom);
@@ -350,7 +351,7 @@ class SetView : StackPanel {
         web = Look.Switch("联网搜索", true); web.Margin = new Thickness(0, 0, 26, 0); only = Look.Switch("只发圈里的", false); web.Click += delegate { set.Search = web.IsChecked == true; set.Save(); }; only.Click += delegate { set.OnlyCircled = only.IsChecked == true; set.Save(); };
         Children.Add(Field("默认打开", Look.Row(web, only)));
         think = Look.Switch("", true); think.Margin = new Thickness(-7, 0, 12, 0); thinkSay = Look.Text("", 12.5, Look.Mute); think.Click += delegate { set.Think = think.IsChecked == true; set.Save(); }; Children.Add(Field("思考", Look.Row(think, thinkSay)));
-        pet = Look.Switch("", true); pet.Margin = new Thickness(-7, 0, 12, 0); pet.Click += delegate { set.Pet = pet.IsChecked == true; set.Save(); if (Pet != null) Pet(); }; Children.Add(Field("桌面小人", Look.Row(pet, Look.Text("短按看答案，长按提问，拖动挪位置，右键出菜单", 12.5, Look.Mute))));
+        pet = Look.Switch("", true); pet.Margin = new Thickness(-7, 0, 12, 0); pet.Click += delegate { set.Pet = pet.IsChecked == true; set.Save(); if (Pet != null) Pet(); }; Children.Add(Field("桌面小人", Look.Row(pet, Look.Text("点一下提问，拖动挪位置，右键出菜单", 12.5, Look.Mute))));
         for (int i = 0; i < 3; i++) { int n = i; size[i] = Pick("size", new[] { "小", "中", "大" }[i], () => { if (filling) return; set.Size = n; set.Save(); }); } Children.Add(Field("文字大小", Look.Row(size)));
         var quit = Look.Button("Plain", "退出程序", () => { if (Quit != null) Quit(); }); quit.FontSize = 12.5; quit.Margin = new Thickness(0, 0, -6, 0); var foot = Look.Text("关掉这个窗口后，程序还在右下角。", 12.5, Look.Mute); foot.Margin = new Thickness(10, 0, 0, 0); Children.Add(Look.Ends(foot, quit)); Fill();
     }
