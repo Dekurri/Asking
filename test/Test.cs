@@ -200,6 +200,19 @@ static class Test {
         p.S.Hold(); p.Clear().Run(5); Is("拎着就一直晃", p.Path == "picked_up", p.Path); p.S.Do(Doing.Think); p.Run(1); Is("拎着时先不管别的", p.Path == "picked_up", p.Path); p.S.Drop(); p.Clear().Run(3); Is("松手落地，再接着想", p.Path == "jump think", p.Path); p.S.End(null);
         p.Run(120).Clear(); p.S.Hello(); p.Run(5); Is("电脑睡醒：挥手", p.Seen[0] == "wave_hello" || p.Seen[1] == "wave_hello", p.Path); p.S.Hello(); p.Clear().Run(5); Is("刚挥过就不再挥", !p.Seen.Contains("wave_hello"), p.Path);
         p = new Play(8); double x0 = 0, far = 0; int ways = 0; p.S.Roam = true; p.S.Room = d => 300 - d * x0; for (int i = 0; i < 60000; i++) { p.Run(0.03); if (p.S.Way != 0) { x0 += p.S.Way * Story.Speed * 0.03; ways |= p.S.Way > 0 ? 1 : 2; } far = Math.Max(far, Math.Abs(x0)); } Is("打开走动：左右都走，不走远", p.Seen.Contains("walk_right") && ways == 3 && far < 310, far + " " + ways); Until2(p, () => p.S.Way != 0); p.S.Halt(); p.Run(0.1); Is("鼠标靠近就站住", p.S.Way == 0); p.S.Room = d => 0; p.Clear().Run(900); Is("没地方就不走", !p.Seen.Contains("walk_right"));
+        var late = new List<string>();
+        for (int i = 0; i < 40; i++) { // 开一会儿再关：一半等它走起来才关，一半随便什么时候关
+            var q = new Play(300 + i);
+            q.S.Room = d => 200;
+            q.S.Roam = true;
+            if (i % 2 == 0) Until2(q, () => q.S.Way != 0); else q.Run(i * 3);
+            q.S.Roam = false;
+            q.S.Halt();
+            q.Run(0.1);
+            q.Clear().Run(600);
+            if (q.Seen.Contains("walk_right")) late.Add((300 + i).ToString());
+        }
+        Is("关掉走动：之前排好的也不走了", late.Count == 0, late.Count + " 次又走了：" + string.Join(" ", late));
         var odd = new List<string>(); for (int seed = 0; seed < 40; seed++) { var q = new Play(seed + 100) { Hour = seed % 3 == 0 ? 23 : 12 }; q.S.Roam = seed % 2 == 0; q.S.Room = d => 200; var dice = new Random(seed); for (int i = 0; i < 300; i++) { switch (dice.Next(14)) { case 0: q.S.Rub(); break; case 1: q.S.Hold(); break; case 2: q.S.Drop(); break; case 3: q.S.Do(Doing.Think); break; case 4: q.S.Do(Doing.Write); break; case 5: q.S.End(true); break; case 6: q.S.End(false); break; case 7: q.S.Nap(); break; case 8: q.S.Near(); break; case 9: q.Away = q.Away > 0 ? 0 : Story.Gone; break; case 10: q.S.Hello(); break; case 11: q.S.Poke(); break; case 12: q.S.Halt(); break; case 13: q.S.Do(Doing.Look); break; } q.Run(dice.Next(1, 25)); } odd.AddRange(q.Jumps); } Is("随便折腾一万多次：没有趴着突然站起来的", odd.Count == 0, odd.Count + " " + string.Join(" ", odd.Distinct()));
         Is("进度对得上动作", Chat.Now("正在想…") == Doing.Think && Chat.Now("正在看…") == Doing.Think && Chat.Now("正在写…") == Doing.Write && Chat.Now("正在上网查：天气") == Doing.Look && Chat.Now("正在看网页：a.com") == Doing.Look && Chat.Now("正在用图搜…") == Doing.Look);
         var got = typeof(Pet).Assembly.GetManifestResourceNames().Where(x => x.StartsWith("pet/")).ToList(); if (got.Count > 0) Is("动作图一张不少", got.Count == 60 && Story.Clips.All(c => Enumerable.Range(1, c.Value).All(i => got.Contains("pet/" + c.Key + "_" + i + ".png"))), got.Count); else log.WriteLine("     没有动作图，用替代图");

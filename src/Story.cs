@@ -194,6 +194,7 @@ class Story {
     /// 马上起来：趴着的先惊醒一下
     void Up() { bool lie = Clip == "sleep"; Awake(); if (lie) Put("doze_off", 4, 480, 5, 260); }
     void Stroll() {
+        if (!Roam) return; // 开关已经关了，之前排好的散步就不走了
         double l = Room(-1), r = Room(1);
         int way = dice.NextDouble() * (l + r) < l ? -1 : 1,
             n = Math.Min(R(2, 6), (int)(Math.Max(0, way < 0 ? l : r) / (Speed * Cycle / 1000)));
