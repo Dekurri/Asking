@@ -255,6 +255,7 @@ class AnswerView : Grid {
             var t = Look.Text(error, 13.5, Look.Bad); t.Margin = new Thickness(0, 2, 0, 8); i.Below.Children.Add(t);
             var b = Look.Button("Chip", "再试一次", () => { if (!busy && Retry != null) Retry(); }); b.FontSize = 12.5; b.HorizontalAlignment = HorizontalAlignment.Left; i.Below.Children.Add(b);
         } else if (i.Turn.Note.Length > 0) { var t = Look.Text(i.Turn.Note, 12.5, Look.Mute); t.Margin = new Thickness(0, 0, 0, 8); i.Below.Children.Add(t); }
+        string looked = i.Turn.Looked; if (looked.Length > 0) { var t = Look.Text(looked, 12.5, Look.Mute); t.Margin = new Thickness(0, 4, 0, 2); t.MaxHeight = 38; t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = looked; i.Below.Children.Add(t); }
         if (i.Turn.Sources.Count > 0) {
             var h = Look.Text("查了这些网页", 12.5, Look.Mute); h.Margin = new Thickness(0, 6, 0, 3); i.Below.Children.Add(h); int n = 0;
             foreach (var s in i.Turn.Sources) { var t = new TextBlock { FontSize = 13, Margin = new Thickness(0, 2, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis }; t.Inlines.Add(new Run(++n + "　") { Foreground = Look.Link }); t.Inlines.Add(Prose.LinkTo(s.Title, s.Url, Open)); i.Below.Children.Add(t); }

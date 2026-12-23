@@ -18,7 +18,7 @@ using PointF = System.Drawing.PointF;
 class Hub {
     readonly Settings set; public readonly Client client; public readonly AnswerView answer; public readonly SetView desk; public Sheet answerWin, deskWin; public Window ask; public AskView view; public Func<System.Drawing.Rectangle, GdiBitmap> Grab = Shot.Take;
     readonly List<Turn> talk = new List<Turn>(); CancellationTokenSource job; readonly DispatcherTimer paint = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
-    readonly Forms.NotifyIcon tray = new Forms.NotifyIcon(); readonly HwndSource hook; bool webNow; volatile string doing = "";
+    readonly Forms.NotifyIcon tray = new Forms.NotifyIcon(); readonly HwndSource hook; bool webNow; volatile string doing = ""; readonly System.Diagnostics.Stopwatch since = new System.Diagnostics.Stopwatch();
 
     public Hub(Settings s) {
         set = s; client = new Client(s); answer = new AnswerView(s) { Cost = t => client.Cost(t), Open = Browse, Copied = t => { try { Forms.Clipboard.SetDataObject(t.Replace("\n", "\r\n"), true, 5, 60); } catch (System.Runtime.InteropServices.ExternalException) { } } };
@@ -26,7 +26,7 @@ class Hub {
         answer.Ask += q => { var t = new Turn { Question = q }; talk.Add(t); answer.Begin(t, null); Run(); };
         answer.Stop += () => { if (job != null) job.Cancel(); }; answer.New += Start; answer.Close += () => answerWin.Hide(); answer.Retry += () => { answer.Wipe(); Run(); };
         desk.Close += () => deskWin.Hide(); desk.Quit += () => Leave();
-        paint.Tick += delegate { answer.Refresh(); if (answer.Busy) answer.Working(true, doing); };
+        paint.Tick += delegate { answer.Refresh(); if (answer.Busy) answer.Working(true, doing + (since.Elapsed.TotalSeconds < 3 ? "" : "　" + (int)since.Elapsed.TotalSeconds + " 秒")); };
         hook = new HwndSource(new HwndSourceParameters("ask-screen") { Width = 0, Height = 0, WindowStyle = 0 }); hook.AddHook((IntPtr h, int m, IntPtr w, IntPtr l, ref bool done) => { if (m == 0x312) { done = true; Start(); } return IntPtr.Zero; });
         tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath); tray.Text = "问屏幕"; tray.MouseClick += (o, e) => { if (e.Button == Forms.MouseButtons.Left) OpenDesk(); };
         var menu = new Forms.ContextMenuStrip(); var one = menu.Items.Add("问屏幕", null, delegate { Later(Start); }); var last = menu.Items.Add("上次的答案", null, delegate { ShowAnswer(); }); menu.Items.Add("设置", null, delegate { OpenDesk(); }); menu.Items.Add(new Forms.ToolStripSeparator()); menu.Items.Add("退出", null, delegate { Leave(); });
@@ -87,7 +87,7 @@ class Hub {
 
     async void Run() {
         if (job != null) job.Cancel(); var mine = job = new CancellationTokenSource(); string error = null; var turns = talk.ToList(); var now = turns[turns.Count - 1];
-        doing = now.Pictures.Count > 0 ? "正在看…" : "正在想…"; answer.Working(true, doing); paint.Start();
+        doing = now.Pictures.Count > 0 ? "正在看…" : "正在想…"; answer.Working(true, doing); since.Restart(); paint.Start();
         try { await Task.Run(() => client.Ask(turns, webNow, s => { if (job == mine) doing = s; }, mine.Token)); }
         catch (OperationCanceledException) { now.Note = "停下了。"; } catch (UserError e) { error = e.Message; } catch (Exception e) { error = "出错了：" + e.Message; }
         if (job != mine) return; paint.Stop(); job = null; answer.Finish(error);
