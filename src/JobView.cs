@@ -18,7 +18,7 @@ class Orders {
     public Action<Rule> Rule = r => { };
     public Action<Job> Fork = j => { };                                              // 不动原来的，另存一份；再点换回去
     public Func<bool> Calls = () => false;                                           // 做完了小人会不会来说一声
-    public Action<Errand> More = e => { };                                           // 先拦下的那几样让它做，接着做
+    public Action<Errand> More = e => { }, Undo = e => { };                          // 先拦下的那几样让它做，接着做；做完了撤回
     public Action<string> Open = p => { }, Near = p => { };                          // 打开文件、打开所在的文件夹
     public Func<string, string> Browse = f => null;                                  // 让用户挑一个文件夹，null 就是没挑
 }
@@ -99,7 +99,7 @@ class RuleMenu : Menu {
             list.Children.Add(Row(Look.Ends(words, Look.Text(rule == e.Rule ? " ✓" : "", 13, Look.Mark)), () => o.Rule(rule)));
         }
         foot.Children.Add(Split());
-        var all = Look.Text("两档都不让它运行命令、删除文件。改动已有的文件前，先备份。", 12.5, Look.Mute);
+        var all = Look.Text("运行命令，哪一档都要你一条条点头。改动已有的文件前，先备份。", 12.5, Look.Mute);
         all.Margin = new Thickness(9, 3, 9, 4);
         foot.Children.Add(all);
     }
@@ -204,10 +204,26 @@ class JobView : StackPanel {
         string to = j.Paths.All(p => Gate.Same(Path.GetDirectoryName(p), e.Folder)) ? j.Files : string.Join("、", j.Paths.Select(FolderMenu.Nice));
         Action<TextBlock, IEnumerable<string>> add = (t, paths) => { t.ToolTip = string.Join("\n", paths); s.Children.Add(t); };
         if (j.Reads.Count > 0) add(Sub("会读：" + string.Join("、", j.Reads.Select(p => FolderMenu.Brief(p, e.Folder))), Look.Mute), j.Reads);
+        if (j.Blind.Count > 0) add(Sub("里面读不了的：" + Job.Few(j.Blind), Look.Bad), j.Blind.Take(60));
         if (j.Web.Length > 0) s.Children.Add(Sub("会上网：" + j.Web, Look.Mute));
-        if (j.Paths.Count > 0) add(Writes(to, j.Old, j.Paths.All(p => p.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))), j.Paths);
+        if (j.Act == Act.Get) {
+            string from = Fetch.Host(j.Link), name = j.Paths.Count > 0 ? to : "找到的文件，放进" + FolderMenu.Quote(j.Place);
+            var line = Sub("会下载：" + name + "（" + (from.Length > 0 ? "来自 " + from + "，" : "") + "只保存，不打开）", Look.Mute);
+            line.ToolTip = (j.Link.Length > 0 ? j.Link + "\n" : "") + string.Join("\n", j.Paths);
+            s.Children.Add(line);
+            if (j.Paths.Any(Gate.Program)) s.Children.Add(Sub("这是能直接运行的程序，打开前先看清是不是官方的", Look.Bad));
+            return s;
+        }
+        if (j.Hops.Count > 0) { foreach (var g in Hops(j)) add(g.Key, g.Value); }
+        if (j.Skips.Count > 0) add(Sub("动不了：" + Job.Few(j.Skips), Look.Bad), j.Skips);
+        if (j.Act == Act.Run) {
+            s.Children.Add(Sub("会运行命令：每条先给你看，你点了才跑。命令做的事撤不回来", Look.Bad));
+            if (j.Paths.Count > 0) add(Sub((j.Old ? "会改：" : "会做出：") + to + (j.Old ? "（改前先备份）" : ""), j.Old ? Look.Bad : Look.Mute), j.Paths);
+            return s;
+        }
+        if (j.Paths.Count > 0) add(Writes(to, j.Old, j.Paths.All(p => p.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) ? "，Excel 能打开" : j.Paths.Any(Office.Makes) && j.Was.Count == 0 && j.Reads.Any(Office.Is) ? "，图和排版带不过去" : ""), j.Paths);
         if (j.Place.Length > 0) add(Sub("会写：" + FolderMenu.Quote(j.Place) + "里的多个新文件，名字做的时候才定", Look.Mute), new[] { j.Place });
-        if (!j.Old && j.Was.Count == 0) return s;
+        if (j.Act != Act.Write || !j.Old && j.Was.Count == 0) return s;
         var fork = Look.Button("Chip", j.Old ? "另存一份，不动原来的" : "不另存了，还是改原来的", () => o.Fork(j));
         fork.Click += (x, k) => k.Handled = true; // 按钮在勾选框里面，别让勾选框也当成被点了
         fork.FontSize = 12.5;
@@ -217,8 +233,21 @@ class JobView : StackPanel {
         s.Children.Add(fork);
         return s;
     }
-    static TextBlock Writes(string to, bool old, bool sheet) {
-        return old ? Sub("会改：" + to + "（改前先备份）", Look.Bad) : Sub("会写：" + to + (sheet ? "（新建，Excel 能打开）" : "（新建）"), Look.Mute);
+    /// 挪和删，一行一种：去同一个地方的写在一起
+    IEnumerable<KeyValuePair<TextBlock, IEnumerable<string>>> Hops(Job j) {
+        Func<string, string> up = Path.GetDirectoryName, name = p => FolderMenu.Brief(p, up(p)), brief = p => FolderMenu.Brief(p, e.Folder);
+        Func<string, Brush, IEnumerable<string>, KeyValuePair<TextBlock, IEnumerable<string>>> line = (s, c, tip) => new KeyValuePair<TextBlock, IEnumerable<string>>(Sub(s, c), tip.Take(60));
+        if (j.Act == Act.Drop) { yield return line("会删除：" + Job.Few(j.Hops.Select(h => brief(h.From))) + "（进回收站）", Look.Bad, j.Hops.Select(h => h.From)); yield break; }
+        var here = j.Hops.Where(h => Gate.Same(up(h.From), up(h.To))).ToList();
+        if (here.Count > 0) yield return line("会改名：" + Job.Few(here.Select(h => brief(h.From) + " → " + name(h.To))), Look.Mute, here.Select(h => h.From + "\n　→ " + h.To));
+        var rest = j.Hops.Except(here).GroupBy(h => up(h.To), StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var g in rest.Take(6))
+            yield return line("会移动：" + Job.Few(g.Select(h => brief(h.From) + (Gate.Same(name(h.From), name(h.To)) ? "" : "（改叫 " + name(h.To) + "）"))) + " → " + FolderMenu.Quote(g.Key) + (Directory.Exists(g.Key) ? "" : "（新建的文件夹）") + (g.Any(h => Gate.Across(h.From, h.To)) ? "，换了个盘，东西多要等一会儿" : ""), Look.Mute, g.Select(h => h.From + "\n　→ " + h.To));
+        if (rest.Count > 6) yield return line("还会移动到另外 " + (rest.Count - 6) + " 个文件夹", Look.Mute, rest.Skip(6).SelectMany(g => g.Select(h => h.From + "\n　→ " + h.To)));
+    }
+    /// more：新建的，还要说的一句
+    static TextBlock Writes(string to, bool old, string more) {
+        return old ? Sub("会改：" + to + "（改前先备份）", Look.Bad) : Sub("会写：" + to + "（新建" + more + "）", Look.Mute);
     }
     void List() {
         body.Children.Add(Title("要做这几件，勾上的才做"));
@@ -261,7 +290,7 @@ class JobView : StackPanel {
         var todo = e.Todo;
         body.Children.Add(Title(todo.All(j => j.Did) && e.Granted.Count > 0 ? "正在做你刚允许的" : "正在做，做好 " + todo.Count(j => j.Did) + " 件，共 " + todo.Count + " 件"));
         // 还没动笔：它在看、在想。写明了，不然像卡住了
-        var next = todo.Any(j => j.Now) || e.Asking != null ? null : todo.FirstOrDefault(j => !j.Did);
+        var next = todo.Any(j => j.Now) || e.Asking != null ? null : todo.FirstOrDefault(j => !j.Did && !j.Held && j.Why.Length == 0);
         foreach (var j in todo) {
             var mark = new Ellipse {
                 Width = 13, Height = 13, StrokeThickness = 2, Stroke = j.Did ? Look.Good : j.Now || j == next ? Look.Mark : Look.Line, Fill = j.Did ? Look.Good : Brushes.White,
@@ -270,13 +299,14 @@ class JobView : StackPanel {
             DockPanel.SetDock(mark, Dock.Left);
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
             row.Children.Add(mark);
-            row.Children.Add(Words(j.Title, j.Did ? "写好了" : j.Now ? "正在写 " + (j.At.Length > 0 ? j.At : j.Files) : j.Made.Count > 0 ? "写好 " + j.Made.Count + " 个了" : j == next ? "正在看内容，还没开始写" : "等着", Look.Mute));
+            row.Children.Add(Words(j.Title, How(j, j == next), j.Why.Length > 0 ? Look.Bad : Look.Mute));
             body.Children.Add(row);
         }
         if (e.Stopped.Count > 0) body.Children.Add(Small("它还想：" + string.Join("；", e.Stopped) + "。没让它做。", Look.Bad));
         if (e.Wishes.Count > 0) body.Children.Add(Small("它还想做清单上没写的，先拦下了：" + string.Join("；", e.Wishes.Select(Line)) + "。", Look.Bad));
         if (!fresh) return;
-        if (e.Asking != null)
+        if (e.Asking != null && e.Asking.Kind == "execute") foot.Children.Add(Command(e.Asking));
+        else if (e.Asking != null)
             foot.Children.Add(Card(Words("这一步清单里没有，让它做吗？", e.Asking.Say, Look.Ink), Chip("Chip", "不行", () => o.Nod(false)), Chip("Dark", "同意这一次", () => o.Nod(true))));
         var rule = Look.Row(Look.Text("权限", 13, Look.Mute), Rule = new RuleMenu(e, o));
         Rule.Margin = new Thickness(4, 0, 0, 0);
@@ -284,11 +314,38 @@ class JobView : StackPanel {
         foot.Children.Add(Small("可以收起窗口去忙别的" + (o.Calls() ? "，做好了我叫你" : "") + "。要停，点右下角的方块。"));
     }
 
+    /// 一件做到哪了。next：下一个就轮到它
+    static string How(Job j, bool next) {
+        if (j.Why.Length > 0) return "没做成：" + j.Why;
+        int n = j.Hops.Count(h => h.Did);
+        switch (j.Act) {
+            case Act.Write: return j.Did ? "写好了" : j.Held && !j.Now ? "草稿写好了，最后存成 " + j.At : j.Now ? "正在写 " + (j.At.Length > 0 ? j.At : j.Files) : j.Made.Count > 0 ? "写好 " + j.Made.Count + " 个了" : next ? "正在看内容，还没开始写" : "等着";
+            case Act.Get: return j.Did ? "下载好了" : j.Now ? j.At.Length > 0 ? "正在下载 " + j.At : "正在找下载地址" : "等着";
+            case Act.Run: return j.Did ? "做好了" : next ? "正在做，有命令要运行会先问你" : "等着";
+        }
+        return j.Did ? "做好了" : j.Now ? "正在" + (j.Act == Act.Drop ? "删" : "挪") + " " + j.At + (j.Hops.Count > 1 ? "，好了 " + n + " 个，共 " + j.Hops.Count + " 个" : "") : "等着";
+    }
+    /// 要运行一条命令：它说要干什么、要小心什么、命令原文，全给用户看
+    Border Command(Want w) {
+        var s = Words("要运行这条命令，可以吗？", w.Why.Length > 0 ? Agy.Name + " 说：" + w.Why : Agy.Name + " 没说这条命令要干什么。看不懂就点“不行”。", w.Why.Length > 0 ? Look.Ink : Look.Bad);
+        foreach (string x in Risk.Of(w.Command)) s.Children.Add(Sub("小心：" + x, Look.Bad));
+        var code = new TextBox {
+            Text = w.Command, IsReadOnly = true, FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"), FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxHeight = 150, Foreground = Look.Ink,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Look.Soft, BorderThickness = new Thickness(0), Padding = new Thickness(8, 6, 8, 7), Margin = new Thickness(0, 9, 0, 0)
+        };
+        code.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), Look.Bar);
+        s.Children.Add(code);
+        s.Children.Add(Sub("跑完撤不回来。", Look.Mute));
+        return Card(s, Chip("Chip", "不行", () => o.Nod(false)), Chip("Dark", "运行这一条", () => o.Nod(true)));
+    }
+
     // ---- 先拦下的 ----
     /// 写法和清单上一样
     string Line(Wish w) {
-        string to = w.Kind == "web" ? w.What : FolderMenu.Brief(w.What, e.Folder);
-        return w.Kind == "web" ? "会上网：" + to : w.Kind == "read" ? "会读：" + to : w.Old ? "会改：" + to + "（改前先备份）" : "会写：" + to + "（新建）";
+        string to = w.Loose ? w.What : FolderMenu.Brief(w.What, e.Folder);
+        if (w.Kind == "drop") return "会删除：" + to + "（进回收站）";
+        if (w.Kind == "move") return Gate.Same(Path.GetDirectoryName(w.What.TrimEnd('\\')), Path.GetDirectoryName(w.To)) ? "会改名：" + to + " → " + Path.GetFileName(w.To) : "会移动：" + to + " → " + FolderMenu.Brief(w.To, e.Folder);
+        return w.Kind == "run" ? "会运行命令：" + to + "（每条先给你看）" : w.Kind == "web" ? "会上网：" + to : w.Kind == "read" ? "会读：" + to : w.Old ? "会改：" + to + "（改前先备份）" : "会写：" + to + "（新建）";
     }
     /// 一样的直接点，几样的一个个勾
     Border Wishes() {
@@ -304,10 +361,11 @@ class JobView : StackPanel {
         if (e.Wishes.Count == 1) e.Wishes[0].On = true; // 点按钮就是答应这一样
         foreach (var x in e.Wishes) {
             var w = x;
-            var words = Sub(Line(w), w.Old ? Look.Bad : Look.Ink);
-            words.ToolTip = w.What;
+            var words = Sub(Line(w), w.Old || w.Kind == "drop" ? Look.Bad : Look.Ink);
+            words.ToolTip = w.What + (w.To.Length > 0 ? "\n　→ " + w.To : "");
             all.Children.Add(e.Wishes.Count == 1 ? (UIElement)words : Tick(words, w.On, on => { w.On = on; go.IsEnabled = e.Ready; }));
         }
+        if (e.Wishes.Any(w => w.Kind == "run")) all.Children.Add(Sub("命令做的事撤不回来。", Look.Mute));
         if (e.Wishes.Any(w => w.Kind == "web")) all.Children.Add(Sub("上网只管这次的这几件，做完就收回。", Look.Mute));
         go.IsEnabled = e.Ready;
         return Card(all, go);
@@ -324,14 +382,16 @@ class JobView : StackPanel {
 
     // ---- 做完了 ----
     void Done() {
+        if (e.Undone || e.Undoing) { Undone(); return; }
         var did = e.Todo.Where(j => j.Did).ToList();
         var not = e.Todo.Where(j => !j.Did && !j.Fine).ToList();
-        var part = not.Where(j => j.Made.Count > 0).ToList(); // 名字没定的那种，写了几个就断了
+        var part = not.Where(j => j.Made.Count > 0 || j.Hops.Any(h => h.Did)).ToList(); // 做了几个就断了
         bool all = not.Count == 0;
         body.Children.Add(Title(
             all ? did.Count > 0 ? "做好了，共 " + did.Count + " 件" : "看过了，没有改动" : (e.Halted ? "停下了，" : "没做完，") + (did.Count > 0 ? "做好 " + did.Count + " 件" : part.Count > 0 ? "只做了一部分" : "一件都没做成"), all && did.Count > 0 ? Look.Good : Look.Ink));
         if (e.Error.Length > 0) body.Children.Add(Small(e.Error, Look.Bad));
         foreach (var j in e.Todo) {
+            Moved(j);
             if (j.Did || j.Fine) foreach (string p in j.Paths) body.Children.Add(FileRow(p, j.Same.Contains(p) ? "原来就有，没有改动" : j.All.Count == 1 ? j.Result : j.Title));
             if (j.Made.Count > 3) body.Children.Add(FileRow(j.Place, "都在" + FolderMenu.Quote(j.Place) + "里", j.Made));
             else foreach (string p in j.Made) body.Children.Add(FileRow(p, j.Did && j.All.Count == 1 ? j.Result : j.Title));
@@ -340,25 +400,52 @@ class JobView : StackPanel {
         foreach (string p in e.Extra.Where(File.Exists)) body.Children.Add(FileRow(p, "清单外，你允许的"));
         var idle = e.Granted.Where(w => w.Kind == "write" && !e.Extra.Any(p => Gate.Same(p, w.What))).ToList();
         if (idle.Count > 0) body.Children.Add(Small("你允许了，它没写：" + string.Join("、", idle.Select(w => FolderMenu.Brief(w.What, e.Folder)))));
-        if (part.Count > 0) body.Children.Add(Small("只做了一部分：" + string.Join("、", part.Select(j => j.Title + "（写好 " + j.Made.Count + " 个）"))));
-        if (not.Count > part.Count) body.Children.Add(Small("还没做：" + Errand.Names(not.Except(part))));
+        foreach (var j in not.Where(j => j.Why.Length > 0)) body.Children.Add(Small("“" + j.Title + "”没做成：" + j.Why, Look.Bad));
+        if (e.Unread.Count > 0) { var dark = Small("没读到或没读全，结果里可能缺它们：" + Job.Few(e.Unread, 5), Look.Bad); dark.ToolTip = string.Join("\n", e.Unread.Take(60)); body.Children.Add(dark); }
+        if (part.Count > 0) body.Children.Add(Small("只做了一部分：" + string.Join("、", part.Select(j => j.Title + "（做好 " + (j.Made.Count + j.Hops.Count(h => h.Did)) + " 个）"))));
+        var idler = not.Except(part).Where(j => j.Why.Length == 0).ToList();
+        if (idler.Count > 0) body.Children.Add(Small("还没做：" + Errand.Names(idler)));
+        if (e.Ran.Count > 0) { var ran = Small("运行过的命令：" + Job.Few(e.Ran)); ran.ToolTip = string.Join("\n", e.Ran); body.Children.Add(ran); }
         if (e.Left.Count > 0) body.Children.Add(Small("你没勾，没有做：" + Errand.Names(e.Left)));
         if (e.Wishes.Count > 0) body.Children.Add(Wishes());
         var never = e.Stopped.Where(e.Barred.Contains).ToList();
         var other = e.Stopped.Except(never).ToList();
-        if (other.Count > 0) body.Children.Add(Small("它还想：" + string.Join("；", other) + "。清单里没有，没让它做。需要的话在下面说一声。", Look.Bad));
-        if (never.Count > 0) body.Children.Add(Small("它还想：" + string.Join("；", never) + "。这一版不让它做这类事。", Look.Bad));
+        if (other.Count > 0) body.Children.Add(Small("它还想：" + string.Join("；", other) + "。没让它做。需要的话在下面说一声。", Look.Bad));
+        if (never.Count > 0) body.Children.Add(Small("它还想：" + string.Join("；", never) + "。不让它做这类事。", Look.Bad));
         Strays();
         if (e.Said.Length > 0) body.Children.Add(Small(Agy.Name + " 说：" + e.Said));
+        if (e.Trail.Count > 0) {
+            var undo = Look.Sure("撤回这次", "再点一下就撤回", () => o.Undo(e));
+            undo.FontSize = 13;
+            foot.Children.Add(Look.Ends(Look.Text(e.Ran.Count > 0 ? "做得不对？除了命令做的，都能变回原样。" : "做得不对？能全部变回原样。", 13, Look.Mute), undo));
+        }
         if (e.Kept.Length == 0 || e.Todo.Any(j => j.Fine) && !e.Todo.Any(j => j.Old && !j.Fine) && e.Extra.Count + e.Loose.Count == 0) return; // 原来的一个都没动，就不提备份
         var back = Chip("Chip", "看备份", () => o.Open(e.Kept));
         back.Padding = new Thickness(10, 2, 10, 3);
         var line = Look.Ends(Look.Text("改动前的原文件留了一份。", 13, Look.Mute), back);
         foot.Children.Add(line);
     }
-    /// many：很多个新文件，合成一行
-    UIElement FileRow(string path, string more, List<string> many = null) {
-        var words = Words(many == null ? Path.GetFileName(path) : many.Count + " 个新文件", more, Look.Mute);
+    /// 挪好的、删掉的。做了一半的也写
+    void Moved(Job j) {
+        var done = j.Hops.Where(h => h.Did).ToList();
+        if (done.Count == 0) return;
+        if (j.Act == Act.Move && j.Result.Length > 0) body.Children.Add(Small(j.Result, Look.Bad));
+        if (j.Act == Act.Drop) { var t = Small("放进了回收站：" + Job.Few(done.Select(h => FolderMenu.Brief(h.From, e.Folder)))); t.ToolTip = string.Join("\n", done.Take(60).Select(h => h.From)); body.Children.Add(t); return; }
+        Func<Hop, string> how = h => Gate.Same(Path.GetDirectoryName(h.From), Path.GetDirectoryName(h.To)) ? "原来叫 " + Path.GetFileName(h.From) : "从" + FolderMenu.Quote(Path.GetDirectoryName(h.From)) + "移过来的";
+        if (done.Count <= 3) foreach (var h in done) body.Children.Add(FileRow(h.To, how(h)));
+        else foreach (var g in done.GroupBy(h => Path.GetDirectoryName(h.To), StringComparer.OrdinalIgnoreCase)) body.Children.Add(FileRow(g.Key, "都在" + FolderMenu.Quote(g.Key) + "里", g.Select(h => h.To).ToList(), " 个文件"));
+    }
+    /// 撤回了：说清楚退回了多少
+    void Undone() {
+        if (e.Undoing) { body.Children.Add(Title("正在撤回…")); return; }
+        body.Children.Add(Title(e.Stuck.Count == 0 ? "撤回了，都变回原样了" : "撤回了，有 " + e.Stuck.Count + " 个没退回去", e.Stuck.Count == 0 ? Look.Good : Look.Ink));
+        foreach (string s in e.Stuck) body.Children.Add(Small(s, Look.Bad));
+        body.Children.Add(Small("撤回的是：" + Errand.Names(e.Todo.Where(j => j.Did || j.Made.Count > 0 || j.Hops.Any(h => h.Did))) + "。新做的文件放进了回收站，还想要可以去那里拿。"));
+        if (e.Ran.Count > 0) body.Children.Add(Small("命令做的事撤不回来：" + Job.Few(e.Ran), Look.Bad));
+    }
+    /// many：很多个文件，合成一行
+    UIElement FileRow(string path, string more, List<string> many = null, string unit = " 个新文件") {
+        var words = Words(many == null ? Path.GetFileName(path) : many.Count + unit, more, Look.Mute);
         words.VerticalAlignment = VerticalAlignment.Center;
         words.ToolTip = many == null ? path : string.Join("\n", many.Take(30));
         return new Border {
@@ -423,7 +510,7 @@ class Clarify : StackPanel {
         return o;
     }
     static bool Asks(string s) {
-        return s == Draft.Explain || System.Text.RegularExpressions.Regex.IsMatch(s,
+        return s == Draft.Explain || s.StartsWith(Draft.Translate) || System.Text.RegularExpressions.Regex.IsMatch(s,
             @"(?i)[?？]\s*$|[吗呢]\s*[。.]?\s*$|什么|怎么|为何|为什么|多少|哪|是不是|能不能|对不对|谁|如何|解释|\b(what|why|how|who|which|when|where)\b");
     }
 }

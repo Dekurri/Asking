@@ -99,7 +99,12 @@ abstract class Wire : Json {
 
     /// 告诉模型每张图是什么
     static string Tell(Turn t) {
-        int n = t.Pictures.Count - t.Pasted.Count; // 屏幕上来的有几张，都在前面
+        int n = t.Pictures.Count - t.Pasted.Count - t.Paged.Count; // 屏幕上来的有几张，都在前面
+        string pages = string.Join("", t.Paged.Select((s, i) => (i > 0 ? "；" : "") + "第 " + (n + t.Pasted.Count + i + 1) + " 张图是" + s)) + (t.Paged.Count > 0 ? "。" : "");
+        return Shown(t, n) + pages;
+    }
+    /// 屏幕上来的，和贴进来的
+    static string Shown(Turn t, int n) {
         string ink = t.Marked ? "橙色的线是我随手画的，圈的是重点。" : "", one = t.Pasted.Count > 0 ? "第 1 张图" : "图";
         string screen = n == 0 ? ink
             : !t.Whole ? one + "是我从屏幕上框选截下来的。" + ink
@@ -108,7 +113,7 @@ abstract class Wire : Json {
                 + "小字以小块为准。小块里还是糊的字不要猜，直接说看不清，让我用鼠标圈出来再问。" + ink
             : "第 1 张图是我现在的整个屏幕；第 2 张图是我圈的地方，放大过。" + ink + "我问的多半是圈的地方。";
         if (t.Pasted.Count == 0) return screen;
-        if (t.Pictures.Count == 1) return "图是我贴进来的。" + screen;
+        if (t.Pictures.Count == 1 && t.Pasted.Count == 1) return "图是我贴进来的。" + screen;
         var each = t.Pasted.Select((zoom, i) => "第 " + (n + i + 1) + " 张图是" + (zoom ? "把前一张里我圈的地方放大了" : "我贴进来的"));
         return screen + string.Join("；", each) + "。";
     }

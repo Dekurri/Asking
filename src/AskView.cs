@@ -152,8 +152,8 @@ class AskView : Grid {
         var top = new DockPanel();
         foreach (var e in new UIElement[] { cross, field }) top.Children.Add(e);
 
-        foreach (string c in new[] { Draft.Explain, "总结", "怎么解决" }) {
-            string word = c;
+        foreach (string c in new[] { Draft.Explain, "翻译", "总结", "怎么解决" }) {
+            string word = c == "翻译" ? Draft.Translate : c;
             var b = Look.Button("Chip", c, () => Go(word));
             b.FontSize = 13;
             b.Margin = new Thickness(0, 0, 8, 0);

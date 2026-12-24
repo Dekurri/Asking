@@ -37,4 +37,6 @@ tmp/
 Thumbs.db
 Desktop.ini
 .DS_Store
-test/out/
+
+# 自测，只留在本机
+test/

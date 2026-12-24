@@ -10,6 +10,7 @@ using System.Windows.Media;
 
 /// 写好了要问的：一句话，和要一起发的图、文件
 class Draft {
+    public const string Translate = "翻译成中文，按原来的段落，只写译文"; // 点“翻译”发的话。只说“翻译”，看不出翻成什么、怎么翻
     public const string Explain = "解释一下", Brief = "总结一下"; // 没打字就发：有图就是让它解释，只有文件就是总结
     public static string Blank(bool pictures) { return pictures ? Explain : Brief; }
     public string Text = "";

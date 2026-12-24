@@ -242,6 +242,7 @@ class Turn {
     public Action Load;                                // 图还没准备好时，发送前先做这个
     public List<string> Small = new List<string>();    // 存进历史的小图
     public List<bool> Pasted = new List<bool>();       // 最后几张是用户贴的，一张对一个；true 是把前一张里圈的地方放大了
+    public List<string> Paged = new List<string>();    // 再往后是扫描的 PDF，一张一页，这里写着是哪份的第几页
     public List<Source> Sources = new List<Source>();
     public object Calls;                               // OpenAI 格式：接口要求原样带回去的搜索记录
     public ArrayList Raw = new ArrayList(), Blocks;    // 正在收的内容块；完整答完后，追问时原样带回去的（Anthropic 和 Gemini 格式）

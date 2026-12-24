@@ -85,6 +85,7 @@ class Chat {
         var o = answer.Orders;
         o.Start = Do;
         o.More = More;
+        o.Undo = Undo;
         o.Drop = () => { if (now.Open) Leave(now); };
         o.Just = Just;
         o.Nod = y => { if (now.Hand != null) now.Hand.Nod(y); };
@@ -134,7 +135,11 @@ class Chat {
         if (d.Pics.Count > 0) Show(t, d.Pics);
         if (d.Docs.Count == 0) return;
         var pics = t.Load;
-        t.Load = () => { foreach (var x in d.Docs) x.Load(); if (pics != null) pics(); }; // 先读文件：读不了还能再试，图只能用一次
+        t.Load = () => { // 先读文件：读不了还能再试，图只能用一次
+            foreach (var x in d.Docs) x.Load();
+            if (pics != null) pics();
+            foreach (var x in d.Docs) for (int i = 0; i < x.Pages.Count; i++) { t.Pictures.Add(x.Pages[i]); t.Paged.Add("“" + x.Name + "”的第 " + (i + 1) + " 页"); }
+        };
     }
     /// 图要放大、压缩，放到后台，发送前再做。屏幕上来的在前，贴的在后
     static void Show(Turn t, List<Pic> pics) {
@@ -273,6 +278,25 @@ class Chat {
         if (talk.Hand == null) MakeHand(talk); // 从历史里打开的
         e.Rule = talk.Rule;
         Act(talk, e);
+    }
+    /// 做完了，用户说不对：一步步退回去
+    async void Undo(Errand e) {
+        var talk = now;
+        int at = talk == null || talk.Busy ? -1 : talk.Turns.FindIndex(t => t.Errand == e);
+        if (at < 0 || e.Undoing || e.Trail.Count == 0) return;
+        var trail = e.Trail;
+        e.Trail = new List<Trace>();
+        e.Undoing = true;
+        e.Touch();
+        answer.Refresh();
+        e.Stuck = await Task.Run(() => global::Undo.Run(trail, e.Kept.Length > 0 ? e.Kept : new Backup().Place));
+        e.Undoing = false;
+        e.Undone = true;
+        e.Touch();
+        talk.Turns[at].Tell(e.Sum());
+        talk.Kept.Link.Told = Math.Min(talk.Kept.Link.Told, at); // 助手还以为文件是它做完的样子，下次重新告诉它
+        if (talk == now) answer.Refresh();
+        Keep(talk);
     }
     async void Act(Talk talk, Errand e) {
         e.Step = Step.Run;

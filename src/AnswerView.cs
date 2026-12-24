@@ -172,7 +172,7 @@ class AnswerView : Grid {
             Begin(t, (t.Load == null ? t.Small : new List<string>()).Select(Look.Open).Where(p => p != null));
             if (live && t == talk[talk.Count - 1]) Working(true, ""); else Finish(null);
         }
-        Say(talk.Any(t => t.Lost) ? Far : talk.Any(t => t.Docs.Any(d => !d.Folder && d.Text == null)) ? Gone : talk.Any(t => t.Whole || t.Small.Count > 0) ? Near : Plain);
+        Say(talk.Any(t => t.Lost) ? Far : talk.Any(t => t.Docs.Any(d => !d.Folder && d.Text == null && d.Pages.Count == 0)) ? Gone : talk.Any(t => t.Whole || t.Small.Count > 0) ? Near : Plain);
         scroll.UpdateLayout();
         if (live) scroll.ScrollToEnd(); else scroll.ScrollToTop();
     }
@@ -296,6 +296,7 @@ class AnswerView : Grid {
         var i = items[items.Count - 1];
         string s = i.Turn.Answer;
         bool end = scroll.VerticalOffset >= scroll.ScrollableHeight - 4;
+        foreach (var x in items) if (x != i && x.Jobs != null) x.Jobs.Refresh(); // 上面那几次的结果也会变：撤回了
         Whose(i);
         Muse(i, Musing(i));
         Task(i);
