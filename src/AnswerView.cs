@@ -17,20 +17,25 @@ class AnswerView : Grid {
         public RichTextBox Box;
         public StackPanel Below, Mind; // Mind：思考过程
         public string Seen = "", Mused = "";
+        public Border Hold;            // 交给助手的事：清单、进度、结果
+        public JobView Jobs;
         public Button Head;
         public TextBlock Flow, From;   // From：换成谁回答了
         public ScrollViewer View;
         public bool? Want;             // 用户自己展开或收起过
         public bool Open;
     }
-    const string Plain = "接着问，我听着呢", Near = "接着问，刚才那张图我还记得", Far = "接着问，我只记得文字，看不到当时的图了";
+    const string Plain = "接着问，我听着呢", Near = "接着问，刚才那张图我还记得", Far = "接着问，我只记得文字，看不到当时的图了",
+        Gone = "接着问，文件要再看的话重新拖进来", After = "想改哪里，接着说";
     readonly List<Item> items = new List<Item>();
     readonly StackPanel list = new StackPanel { Margin = new Thickness(20, 14, 14, 6) };
     readonly ScrollViewer scroll = Look.Scroll();
     readonly TextBlock status = Look.Text("", 12.5, Look.Mute), cost = Look.Text("", 12.5, Look.Mute);
     readonly Field field = new Field(14, 30, 100);
     readonly Settings set;
-    Button send, copy, snap, fresh;
+    Button send, copy, hand, snap, fresh;
+    Border line;     // 接着问的那一条
+    Clarify clarify; // 正在问想让助手做什么；null 就是没在问
     string hint = Plain;
     public readonly Pick Pick;
     bool busy;
@@ -38,6 +43,9 @@ class AnswerView : Grid {
     public event Action Stop, New, Close, Retry, Old, More; // More：再截一张图来问
     public event Action<Shop> Swap;                        // 这家用不了，换一家再试
     public event Action<Pic> Big;                          // 点开了一张小图
+    public event Action<Draft> Hand;                       // 交给助手：说清了要做什么
+    public Orders Orders = new Orders();
+    public Func<bool> Helps = () => false;                 // 有没有助手可以交
     public Action<string> Open = u => { }, Copied = t => { };
     public Func<Turn, string> Cost = t => "";
 
@@ -57,10 +65,11 @@ class AnswerView : Grid {
         scroll.PreviewMouseWheel += (o, e) => { scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * 0.6); e.Handled = true; };
         field.Changed += () => Say(hint);
         field.Big += p => { if (Big != null) Big(p); };
+        Drops.On(this, all => (clarify != null ? clarify.Field : field).Add(all));
         Children.Add(Look.At(MakeHead(), 0, 0));
         Children.Add(Look.At(scroll, 1, 0));
         Children.Add(Look.At(MakeFoot(), 2, 0));
-        Children.Add(Look.At(MakeLine(), 3, 0));
+        Children.Add(Look.At(line = MakeLine(), 3, 0));
         Say(Plain);
         Working(false, "");
     }
@@ -77,7 +86,7 @@ class AnswerView : Grid {
         name.ToolTip = "按住能挪走；双击拉到和屏幕一样高，再双击变回来";
         return Look.Head(name, Look.Row(old, fresh, cross));
     }
-    /// 进度和花费，右边是复制
+    /// 进度和花费，右边是复制、交给助手
     UIElement MakeFoot() {
         status.TextWrapping = cost.TextWrapping = TextWrapping.NoWrap;
         status.TextTrimming = cost.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -92,15 +101,19 @@ class AnswerView : Grid {
         var left = new Grid();
         left.Children.Add(status);
         left.Children.Add(cost);
-        var foot = Look.Ends(left, copy);
+        hand = Look.Button("Chip", "交给助手…", AskTask);
+        hand.FontSize = 12.5;
+        hand.Margin = new Thickness(8, 0, 0, 0);
+        hand.ToolTip = "让它动手，比如存成文件。先列清单给你看";
+        var foot = Look.Ends(left, Look.Row(copy, hand));
         foot.Margin = new Thickness(20, 4, 20, 10);
         foot.MinHeight = 28;
         return foot;
     }
-    /// 输入框空着时的提示。贴了图就先说图
-    void Say(string s) { hint = s; field.Ghost.Text = field.Pics.Count > 0 ? Tips.Got : s; }
+    /// 输入框空着时的提示。有图、有文件就先说它
+    void Say(string s) { hint = s; field.Ghost.Text = field.Docs.Count > 0 ? Tips.File : field.Pics.Count > 0 ? Tips.Got : s; }
     /// 接着问的输入框
-    UIElement MakeLine() {
+    Border MakeLine() {
         Input.PreviewKeyDown += (o, e) => {
             if (e.Key == Key.Enter) { e.Handled = true; if (field.Enter() && !busy) Go(); }
             else if (e.Key == Key.Escape) {
@@ -119,18 +132,36 @@ class AnswerView : Grid {
         Pick.VerticalAlignment = VerticalAlignment.Bottom;
         Pick.Margin = new Thickness(6, 0, 0, 1);
         ToolTipService.SetShowOnDisabled(snap, true);
-        var line = Look.Ends(field, Look.Row(Pick, snap, send));
-        line.Margin = new Thickness(12, 6, 7, 6);
+        var row = Look.Ends(field, Look.Row(Pick, snap, send));
+        row.Margin = new Thickness(12, 6, 7, 6);
         return new Border {
-            Child = line, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Look.Line,
+            Child = row, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Look.Line,
             Background = Brushes.White, Margin = new Thickness(16, 0, 16, 16)
         };
     }
+    /// 点了“交给助手…”：先问清楚想做什么，这时不显示接着问的输入框，免得两个框分不清
+    void AskTask() {
+        if (busy || clarify != null || Last == null) return;
+        clarify = new Clarify(Last, d => { NoTask(); if (Hand != null) Hand(d); }, p => { if (Big != null) Big(p); }, () => { NoTask(); Input.Focus(); });
+        items[items.Count - 1].Below.Children.Add(clarify);
+        line.Visibility = Visibility.Collapsed;
+        Working(false, "");
+        scroll.UpdateLayout();
+        scroll.ScrollToEnd();
+        clarify.Input.Focus();
+    }
+    void NoTask() {
+        if (clarify == null) return;
+        ((Panel)clarify.Parent).Children.Remove(clarify);
+        clarify = null;
+        line.Visibility = Visibility.Visible;
+        Working(busy, status.Text);
+    }
     void Halt() { if (Stop != null) Stop(); }
     public void Go() {
-        if (busy || field.Text.Length == 0 && field.Pics.Count == 0) return;
+        if (busy || field.Text.Length == 0 && field.Pics.Count == 0 && field.Docs.Count == 0) return;
         var d = field.Take();
-        if (d.Text.Length == 0) d.Text = Draft.Explain;
+        if (d.Text.Length == 0) d.Text = Draft.Blank(d.Pics.Count > 0);
         if (Ask != null) Ask(d);
     }
 
@@ -141,7 +172,7 @@ class AnswerView : Grid {
             Begin(t, (t.Load == null ? t.Small : new List<string>()).Select(Look.Open).Where(p => p != null));
             if (live && t == talk[talk.Count - 1]) Working(true, ""); else Finish(null);
         }
-        Say(talk.Any(t => t.Lost) ? Far : talk.Any(t => t.Whole || t.Small.Count > 0) ? Near : Plain);
+        Say(talk.Any(t => t.Lost) ? Far : talk.Any(t => t.Docs.Any(d => !d.Folder && d.Text == null)) ? Gone : talk.Any(t => t.Whole || t.Small.Count > 0) ? Near : Plain);
         scroll.UpdateLayout();
         if (live) scroll.ScrollToEnd(); else scroll.ScrollToTop();
     }
@@ -149,6 +180,7 @@ class AnswerView : Grid {
     /// 接在花费后面：账户还剩多少
     public void Left(string s, string tip) { cost.Text += (cost.Text.Length > 0 ? "　" : "") + s; cost.ToolTip = tip; }
     public void Reset() {
+        NoTask();
         field.Wipe();
         Say(Plain);
         items.Clear();
@@ -157,6 +189,8 @@ class AnswerView : Grid {
     }
     /// 新的一问。crops：一起发的小图
     public void Begin(Turn t, IEnumerable<ImageSource> crops) {
+        NoTask();
+        if (items.Count > 0 && Jobs != null) Jobs.Past(); // 说到下一句了，上一件不能再接着做
         var pics = (crops ?? new ImageSource[0]).ToList();
         if (t.Whole || pics.Count > 0) Say(Near); else if (items.Count == 0) Say(Plain);
         var q = new DockPanel();
@@ -164,6 +198,12 @@ class AnswerView : Grid {
         else if (pics.Count > 1) { // 好几张就单独排一行
             var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 3) };
             foreach (var c in pics) { var x = (FrameworkElement)Look.Thumb(c, 44); x.Margin = new Thickness(0, 0, 8, 6); row.Children.Add(x); }
+            DockPanel.SetDock(row, Dock.Top);
+            q.Children.Add(row);
+        }
+        if (t.Docs.Count > 0) {
+            var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 3) };
+            foreach (var d in t.Docs) row.Children.Add(Look.File(d, null));
             DockPanel.SetDock(row, Dock.Top);
             q.Children.Add(row);
         }
@@ -202,6 +242,7 @@ class AnswerView : Grid {
         list.Children.Add(i.From);
         list.Children.Add(i.Mind);
         list.Children.Add(box);
+        list.Children.Add(i.Hold = new Border());
         list.Children.Add(below);
         items.Add(i);
         scroll.ScrollToEnd();
@@ -211,7 +252,9 @@ class AnswerView : Grid {
         status.Text = say;
         status.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         cost.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-        copy.Visibility = !on && Last != null && Last.Answer.Length > 0 ? Visibility.Visible : Visibility.Hidden;
+        bool said = !on && Last != null && Last.Errand == null && Last.Answer.Length > 0;
+        copy.Visibility = said ? Visibility.Visible : Visibility.Hidden;
+        hand.Visibility = said && clarify == null && Helps() ? Visibility.Visible : Visibility.Collapsed;
         send.Content = on ? (object)new Rectangle { Width = 10, Height = 10, RadiusX = 2, RadiusY = 2, Fill = Brushes.White }
             : Look.Icon(Look.Up, 13);
         send.ToolTip = on ? "停下" : null;
@@ -225,7 +268,7 @@ class AnswerView : Grid {
     void Whose(Item i) {
         var t = i.Turn;
         var was = items.TakeWhile(x => x != i).Select(x => x.Turn).LastOrDefault(x => x.By.Length > 0 && x.Answer.Length > 0);
-        bool on = was != null && t.Answer.Length > 0 && t.By.Length > 0 && (was.By != t.By || was.From != t.From);
+        bool on = was != null && t.Errand == null && t.Answer.Length > 0 && t.By.Length > 0 && (was.By != t.By || was.From != t.From);
         i.From.Text = on ? "换成 " + (was.By != t.By ? t.By : t.From) + " 回答" : "";
         i.From.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -255,10 +298,18 @@ class AnswerView : Grid {
         bool end = scroll.VerticalOffset >= scroll.ScrollableHeight - 4;
         Whose(i);
         Muse(i, Musing(i));
+        Task(i);
         if (s == i.Seen) { if (end) scroll.ScrollToEnd(); return; }
         i.Seen = s;
         Prose.Fill(i.Box.Document, s, Look.Sizes[set.Size], Open);
         if (end) scroll.ScrollToEnd();
+    }
+    /// 交给助手的，答案的位置显示清单、进度和结果
+    void Task(Item i) {
+        var e = i.Turn.Errand;
+        if (e == null) { if (i.Jobs != null) { i.Hold.Child = i.Jobs = null; i.Box.Visibility = Visibility.Visible; } return; }
+        i.Box.Visibility = Visibility.Collapsed;
+        if (i.Jobs == null || i.Jobs.Of != e) i.Hold.Child = i.Jobs = new JobView(e, Orders); else i.Jobs.Refresh();
     }
     /// 说完了、停下了或者出错了。theirs：是这家供应商的问题
     public void Finish(string error, bool theirs = false) {
@@ -267,7 +318,10 @@ class AnswerView : Grid {
         var i = items[items.Count - 1];
         Muse(i, false);
         i.Below.Children.Clear();
-        i.Box.Visibility = i.Turn.Answer.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var job = i.Turn.Errand;
+        i.Box.Visibility = job == null && i.Turn.Answer.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        i.Hold.Visibility = job != null && (job.Step != Step.Look || job.Homeless) ? Visibility.Visible : Visibility.Collapsed;
+        if (job != null && job.Step == Step.Done) Say(After);
         if (error != null) {
             var t = Look.Text(error, 13.5, Look.Bad); t.Margin = new Thickness(0, 2, 0, 8); i.Below.Children.Add(t);
             var b = Look.Button("Chip", "再试一次", () => { if (!busy && Retry != null) Retry(); });
@@ -281,6 +335,12 @@ class AnswerView : Grid {
                 line.Children.Add(swap);
             }
             line.Children.Add(b);
+            if (job != null && job.Typed) { // 本来只是想问的，别卡在助手这里
+                var just = Look.Button("Chip", "不用做，直接回答", () => { if (!busy) Orders.Just(); });
+                just.FontSize = 12.5;
+                just.Margin = new Thickness(8, 0, 0, 0);
+                line.Children.Add(just);
+            }
             i.Below.Children.Add(line);
         } else if (i.Turn.Note.Length > 0) {
             var t = Look.Text(i.Turn.Note, 12.5, Look.Mute);
@@ -319,7 +379,9 @@ class AnswerView : Grid {
     public void Wipe() {
         if (items.Count == 0) return;
         var i = items[items.Count - 1];
+        NoTask();
         i.Below.Children.Clear();
+        i.Hold.Visibility = Visibility.Visible;
         i.Box.Document.Blocks.Clear();
         i.Box.Visibility = Visibility.Visible;
         i.Mind.Visibility = Visibility.Collapsed;
@@ -327,6 +389,11 @@ class AnswerView : Grid {
         i.Seen = i.Mused = "";
     }
     // 自测用
+    public JobView Jobs { get { return items[items.Count - 1].Jobs; } }
+    public Button HandButton { get { return hand; } }
+    public void Stop1() { Halt(); }
+    public Clarify Asking { get { return clarify; } }
+    public bool CanType { get { return line.Visibility == Visibility.Visible; } }
     public string From { get { return items[items.Count - 1].From.Text; } }
     public Button Snap { get { return snap; } }
     public string Head { get { return items[items.Count - 1].Head.Content as string; } }

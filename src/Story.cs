@@ -31,7 +31,10 @@ class Story {
     bool started, night, held, asleep, sent, nodded, left, greet, shy;
     Doing doing;
 
-    public bool Roam; public Func<int, double> Room = d => 0; // Roam：允许自己走动；Room：往左（-1）或往右（1）还能走多远
+    bool roam, keen; // keen：刚打开走动，早点走给人看
+    /// 允许自己走动
+    public bool Roam { get { return roam; } set { if (value && !roam) { keen = true; plot.Clear(); } roam = value; } }
+    public Func<int, double> Room = d => 0; // 往左（-1）或往右（1）还能走多远
     public string Clip { get { return cur == null ? "stand_read" : cur.Clip; } }
     public int Frame { get { return cur == null ? 1 : cur.Frame; } }
     public bool Left { get { return cur != null && cur.Left; } }
@@ -106,6 +109,13 @@ class Story {
         pokes.Add(now);
         if (pokes.Count > 2) { pokes.Clear(); shy = true; }
     }
+    /// 有话要说：挥挥手。自己睡着的会起来，哄睡的不吵醒
+    public void Call() {
+        touched = now;
+        if (held || doing != Doing.Rest || sent) return;
+        if (!line.Any(s => s.Clip == "jump" || s.Clip == "peek_book")) { Cut(); Up(); } // 正高兴着、正不好意思，先演完
+        Wave();
+    }
     /// 鼠标停在身上：睡着了就轻轻醒，走着就站住。手动哄睡的不吵醒
     public void Near() { if (sent) return; touched = now; if (asleep) { Cut(); Awake(); Soft(); } }
     public void Halt() { if (Way != 0) { line.Clear(); until = long.MinValue; } }
@@ -160,6 +170,7 @@ class Story {
     }
     /// 没事时的一小段：站着看书、想一想、溜达、坐下看书、喝茶、记笔记，再站起来
     void Chapter() {
+        if (keen) { keen = false; Add(1, Read); Add(1, Stroll); Add(1, Read); return; }
         if (PoseOf(Clip) == Pose.Stand) {
             Add(R(1, 3), Read);
             if (Roam) Add(1, Stroll);

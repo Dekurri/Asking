@@ -58,8 +58,8 @@ class AskView : Grid {
     Pic Seen { get { return Whole ? new Pic(Shot, null, Strokes) : Box != null ? new Pic(Shot, Box, Strokes) : null; } }
     /// 要单独放大的那一块：框住的地方；带整个屏幕时，是圈的地方
     public System.Drawing.Rectangle? Part { get { var s = Seen; return s == null ? null : s.Part; } }
-    /// 有没有图要发。没有就是单纯提问
-    public bool Sees { get { return Seen != null || field.Pics.Count > 0; } }
+    /// 有没有图和文件要发。没有就是单纯提问
+    public bool Sees { get { return Seen != null || field.Pics.Count > 0 || field.Docs.Count > 0; } }
 
     /// scale：一个界面单位等于几个屏幕像素；rest：接着问时，已经写了一半的
     public AskView(GdiBitmap shot, double scale, Settings set, Client with = null, Draft rest = null) {
@@ -106,6 +106,7 @@ class AskView : Grid {
         field.Dropped += Dismiss;
         field.Big += p => { if (Big != null) Big(p); };
         field.Changed += Refresh;
+        Drops.On(this, field.Add);
         field.Give(rest);
         Refresh();
     }
@@ -235,9 +236,9 @@ class AskView : Grid {
     // ---- 显示 ----
     /// 换小提示。情况变了就从最要紧的那句说起，不然轮到下一句
     public void Tip(bool next) {
-        string m = Strokes.Count > 0 ? "圈" : Whole ? "全" : Box != null ? "框" : field.Pics.Count > 0 ? "贴" : "空";
+        string m = Strokes.Count > 0 ? "圈" : Whole ? "全" : Box != null ? "框" : field.Docs.Count > 0 ? "文件" : field.Pics.Count > 0 ? "贴" : "空";
         if (m != mood) { at = mood == null ? Tips.Start++ : 0; mood = m; } else if (next) at++;
-        var l = Tips.For(Box != null, Whole, Strokes.Count > 0, Web.IsEnabled ? Web.IsChecked : null, Pick.Tunes, field.Pics.Count > 0);
+        var l = Tips.For(Box != null, Whole, Strokes.Count > 0, Web.IsEnabled ? Web.IsChecked : null, Pick.Tunes, field.Pics.Count > 0, field.Docs.Count > 0);
         field.Ghost.Text = l[at % l.Count];
         if (next) field.Ghost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(350)));
     }
@@ -264,6 +265,7 @@ class AskView : Grid {
         Tip(false);
         tip.Text = blank ? "画面是一片纯色，可能没截到。游戏请改成“无边框窗口”再试"
             : Whole ? "按住鼠标直接圈出重点；不圈也行"
+            : Box == null && field.Docs.Count > 0 ? "文件收好了；也可以按住鼠标，在屏幕上再框一块一起问"
             : Box == null && field.Pics.Count > 0 ? "贴的图点开能圈重点；也可以按住鼠标，在屏幕上再框一块"
             : Box == null ? "按住鼠标拖一个框，选出想问的地方；不框就是单纯提问"
             : "在框里按住鼠标，圈出重点；在框外重新拖，就换个地方";
@@ -293,12 +295,13 @@ class AskView : Grid {
     public void Go(string word) {
         string s = field.Text;
         if (word != null) s = s.Length == 0 ? word : word + "：" + s;
-        if (s.Length == 0 && Sees) s = Draft.Explain;
+        if (s.Length == 0 && Sees) s = Draft.Blank(Seen != null || field.Pics.Count > 0);
         if (s.Length == 0) { Input.Focus(); return; }
         Note();
         var d = new Draft { Text = s, Search = web };
         if (Seen != null) d.Pics.Add(Seen);
         d.Pics.AddRange(field.Pics);
+        d.Docs.AddRange(field.Docs);
         if (Send != null) Send(d);
     }
 }

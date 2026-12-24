@@ -16,6 +16,7 @@ settings.json
 settings.json.part
 settings-*.json
 history/
+backup/
 .env
 .env.*
 !.env.example

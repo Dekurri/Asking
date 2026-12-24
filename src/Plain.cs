@@ -36,6 +36,7 @@ static class Plain {
             object now = Neat(f.GetValue(o)), old = Neat(f.GetValue(fresh));
             var many = now as ICollection;
             if (many != null && many.Count == 0 && old != null || Equals(now, old)) continue;
+            if (old != null && !Simple(now) && !(now is IEnumerable) && !Changed(now).Any()) continue;
             yield return new KeyValuePair<string, object>(f.Name, now);
         }
     }

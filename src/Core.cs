@@ -25,6 +25,7 @@ class Settings {
     public string Coin = "CNY"; // 金额用什么货币显示：CNY 或 USD
     public double Wide = 500, High = 640; public bool Tall; // 答案窗口多大；Tall：拉到和屏幕一样高
     public int Using;                           // 正在用哪家
+    public Aide Aide = new Aide();              // 交给助手时用的
     public List<Shop> Shops = new List<Shop>(); // 存了哪几家供应商。最长，写在文件最后
 
     public static string Where = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json");
@@ -65,6 +66,8 @@ class Settings {
             if (!s.Think && p.Who == "deepseek") foreach (string m in p.Models) p.Choose(m, "off"); // 以前关掉了深度思考的，接着关
         }
         s.Think = true;
+        if (s.Aide.Levels.ContainsValue(null) || s.Aide.Model == null || s.Aide.Space == null) throw new FormatException();
+        if (!Gate.Fits(s.Aide.Space)) s.Aide.Space = "";
         // 自己动手改的，可能写过头
         s.Size = Math.Max(0, Math.Min(2, s.Size));
         s.Wide = Math.Max(Sizer.Narrow - Sheet.Edge * 2, s.Wide);
@@ -111,6 +114,13 @@ class Settings {
     public void Drop(Shop p) { Shops.Remove(p); Using = Now.Id; }
     /// 这家用不了时，可以换成哪家。没有就是 null
     public Shop Other(Shop bad) { return Shops.FirstOrDefault(p => p != bad && p.Ready && !p.Owes); }
+}
+
+/// 交给助手时用的
+class Aide {
+    public string Space = "";                                                     // 默认的工作区。空的就是还没选，不替用户定
+    public string Model = "";                                                     // 助手用哪个模型；空的就是用它自己定的
+    public Dictionary<string, string> Levels = new Dictionary<string, string>();  // 每个模型想多深
 }
 
 /// 记下来的一个模型的事
@@ -221,8 +231,12 @@ class Source { public string Title, Url; }
 
 /// 一问一答
 class Turn {
+    public const string Mark = "【交给助手】";         // 模型只回这一句，就是用户想让助手动手
     public string Question = "";
+    public bool Judge, Just;                           // Judge：让模型顺便分清是想问还是想做；Just：用户说了直接回答，不用分
+    public Errand Errand;                              // 交给助手的事；null 就是普通的问答
     public List<string> Pictures = new List<string>(); // data: 地址，按发送顺序
+    public List<Doc> Docs = new List<Doc>();           // 拖进来的文件和文件夹
     public bool Whole;                                 // 第一张是整个屏幕
     public bool Tiled, Marked, Lost;                   // Tiled：后面几张是整屏切成的小块；Marked：圈了重点；Lost：从历史里找回来的，当时的图已经没有了
     public Action Load;                                // 图还没准备好时，发送前先做这个
@@ -252,10 +266,29 @@ class Turn {
     } }
     public long In, Hit, Out;
     readonly StringBuilder text = new StringBuilder();
-    public string Answer { get { lock (text) return text.ToString(); } }
+    string Full { get { lock (text) return text.ToString(); } }
+    public string Answer { get { return Judge ? Hide(Full) : Full; } }
+    /// 想让助手动手
+    public bool Wants { get { string s = Bare(Full); return Judge && (s.StartsWith(Mark, StringComparison.Ordinal) || s.Length < 60 && s.Contains(Mark)); } }
+    static string Bare(string s) { return s.TrimStart(' ', '\r', '\n', '*', '`', '#', '>'); }
+    /// 那一句不是写给用户看的。刚写出半截时也先不显示
+    static string Hide(string s) {
+        string b = Bare(s);
+        if (b.StartsWith(Mark, StringComparison.Ordinal) || b.Length > 0 && b.Length < Mark.Length && Mark.StartsWith(b, StringComparison.Ordinal)) return "";
+        return s.Replace(Mark, "");
+    }
     public void Add(string s) {
         if (mulling) { mulling = false; Took = unchecked(Environment.TickCount - start); }
         lock (text) text.Append(s);
+    }
+    /// 换成这段话，回答时收到的别的东西都不要了。花了多少还留着
+    public void Tell(string s) {
+        lock (text) { text.Clear(); text.Append(s); }
+        Sources = new List<Source>();
+        Calls = Blocks = null;
+        Raw = new ArrayList();
+        Note = Thought = "";
+        Judge = false;
     }
     public void Clear() {
         lock (text) text.Clear();

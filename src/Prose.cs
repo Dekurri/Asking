@@ -62,7 +62,10 @@ static class Prose {
         h.Click += delegate { open(url); };
         return h;
     }
+    // 指向电脑里文件的链接：地址又长又点不开，只留名字。网页的地址有用，留着
+    static readonly Regex Local = new Regex(@"\[([^\]\n]+)\]\(<?(?:file:|[A-Za-z]:[\\/])(?:[^()\n]|\([^()\n]*\))*\)", RegexOptions.IgnoreCase);
     public static string Plain(string s) {
+        s = Local.Replace(s, "$1");
         return Regex.Replace(Regex.Replace(s, @"\*\*(?=\S)(.+?)(?<=\S)\*\*", "$1"), @"(?m)^\s*#{1,6}\s+", "").Trim();
     }
 }

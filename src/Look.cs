@@ -40,7 +40,7 @@ static class Look {
 <Style x:Key='Drop' TargetType='ButtonBase'><Setter Property='Width' Value='18'/><Setter Property='Height' Value='18'/><Setter Property='Cursor' Value='Hand'/><Setter Property='Focusable' Value='False'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ButtonBase'><Grid><Ellipse x:Name='e' Fill='White' Stroke='#C9C6BE'/><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Grid><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='e' Property='Stroke' Value='#23262D'/><Setter TargetName='e' Property='Fill' Value='#F3F1EB'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Switch' TargetType='CheckBox'><Setter Property='Foreground' Value='#737986'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'><StackPanel Orientation='Horizontal' Background='Transparent'><ContentPresenter VerticalAlignment='Center' Margin='0,0,7,0'/><Border x:Name='b' Width='30' Height='17' CornerRadius='8.5' Background='#CFCCC4' VerticalAlignment='Center'><Ellipse x:Name='d' Width='13' Height='13' Fill='White' HorizontalAlignment='Left' Margin='2,0,2,0'/></Border></StackPanel>
  <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='b' Property='Background' Value='#23262D'/><Setter TargetName='d' Property='HorizontalAlignment' Value='Right'/><Setter Property='Foreground' Value='#23262D'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='Background' Value='#FF5C35'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.45'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
-<Style x:Key='Check' TargetType='CheckBox'><Setter Property='Foreground' Value='#23262D'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='HorizontalContentAlignment' Value='Stretch'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'><Border x:Name='r' CornerRadius='7' Background='Transparent' Padding='8,4,4,4'><DockPanel><Border x:Name='b' Width='16' Height='16' CornerRadius='4' BorderThickness='1.3' BorderBrush='#B5B1A7' Background='White' Margin='0,0,9,0' VerticalAlignment='Center'><Path x:Name='t' Data='M1,5 L4,8 L10,1.5' Stroke='White' StrokeThickness='1.8' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Width='10' Height='8' Stretch='Uniform' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Collapsed'/></Border><ContentPresenter VerticalAlignment='Center'/></DockPanel></Border>
+<Style x:Key='Check' TargetType='CheckBox'><Setter Property='Foreground' Value='#23262D'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{x:Null}'/><Setter Property='HorizontalContentAlignment' Value='Stretch'/><Setter Property='VerticalContentAlignment' Value='Center'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'><Border x:Name='r' CornerRadius='7' Background='Transparent' Padding='8,4,4,4'><DockPanel><Border x:Name='b' Width='16' Height='16' CornerRadius='4' BorderThickness='1.3' BorderBrush='#B5B1A7' Background='White' Margin='0,1.5,9,1.5' VerticalAlignment='{TemplateBinding VerticalContentAlignment}'><Path x:Name='t' Data='M1,5 L4,8 L10,1.5' Stroke='White' StrokeThickness='1.8' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Width='10' Height='8' Stretch='Uniform' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Collapsed'/></Border><ContentPresenter VerticalAlignment='Center'/></DockPanel></Border>
  <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='r' Property='Background' Value='#F3F1EB'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='#FF5C35'/></Trigger><Trigger Property='IsChecked' Value='True'><Setter TargetName='b' Property='Background' Value='#23262D'/><Setter TargetName='b' Property='BorderBrush' Value='#23262D'/><Setter TargetName='t' Property='Visibility' Value='Visible'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Box' TargetType='Control'><Setter Property='Height' Value='34'/><Setter Property='Foreground' Value='#23262D'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Control'><Border x:Name='b' CornerRadius='8' BorderThickness='1' BorderBrush='#E4E2DC' Background='White' Padding='10,0,10,0'><ScrollViewer x:Name='PART_ContentHost' VerticalAlignment='Center'/></Border><ControlTemplate.Triggers><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='#FF5C35'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType='ScrollBar'><Setter Property='Width' Value='8'/><Setter Property='MinWidth' Value='8'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'><Track x:Name='PART_Track' IsDirectionReversed='True'><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'><Border CornerRadius='3' Margin='1,0,1,0' Background='#33000000'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></ControlTemplate></Setter.Value></Setter></Style>
@@ -169,6 +169,36 @@ static class Look {
         g.Children.Add(face);
         g.Children.Add(x);
         return g;
+    }
+    static readonly string[] paper = { "M4,2 H26 L36,12 V46 H4 Z", "M26,2 V12 H36", "M11,22 H29 M11,29 H29 M11,36 H22" },
+        cabinet = { "M3,8 Q3,4 7,4 H18 L23,9 H39 Q43,9 43,13 V33 Q43,37 39,37 H7 Q3,37 3,33 Z", "M3,16 H43 V33 Q43,37 39,37 H7 Q3,37 3,33 Z" };
+    /// 一个文件或文件夹：图标、名字、一行小字。drop 是 null 就没有 ×
+    public static UIElement File(Doc d, Action drop) {
+        var art = new Canvas { Width = d.Folder ? 46 : 40, Height = d.Folder ? 40 : 48 };
+        var parts = d.Folder ? cabinet : paper;
+        for (int i = 0; i < parts.Length; i++) art.Children.Add(new Path {
+            Data = Geometry.Parse(parts[i]), StrokeThickness = i == 2 ? 2.4 : 1.6, Stroke = d.Folder ? null : i == 2 ? B(0xFF9AA0AB) : B(0xFFB9B5AA),
+            Fill = d.Folder ? B(i == 0 ? 0xFFE9B44C : 0xFFF6CD74) : i == 0 ? Brushes.White : i == 1 ? B(0xFFEEECE6) : null
+        });
+        Func<string, double, Brush, TextBlock> line = (s, size, c) => { var t = Text(s, size, c); t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; t.MaxWidth = 240; return t; };
+        var words = new StackPanel { Margin = new Thickness(9, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        words.Children.Add(line(d.Name, 13.5, Ink));
+        words.Children.Add(line(d.Small, 12, Mute));
+        var row = new DockPanel(); // 地方窄的时候，缩短的是文字，× 一直在
+        row.Children.Add(new Viewbox { Width = 19, Height = 23, Child = art });
+        if (drop != null) {
+            var x = Button("Plain", "×", drop);
+            x.FontSize = 15;
+            x.ToolTip = "去掉它";
+            x.Margin = new Thickness(5, 0, 0, 0);
+            DockPanel.SetDock(x, Dock.Right);
+            row.Children.Add(x);
+        }
+        row.Children.Add(words);
+        return new Border {
+            Child = row, Background = Brushes.White, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(10, 5, drop == null ? 12 : 4, 6), Margin = new Thickness(0, 4, 8, 6), ToolTip = d.At
+        };
     }
     /// 写在画面上的白字，带点影子
     public static TextBlock Hint(VerticalAlignment side, Thickness margin) {

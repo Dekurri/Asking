@@ -78,8 +78,9 @@ static class Money {
         if (api.Scheme != "https") return null;
         switch (api.Host) {
             case "api.deepseek.com": return new Uri("https://api.deepseek.com/user/balance");
-            // Kimi：国内站是人民币，国际站是美元
+            // Kimi 和硅基流动：国内站是人民币，国际站是美元
             case "api.moonshot.cn": case "api.moonshot.ai": return new Uri("https://" + api.Host + "/v1/users/me/balance");
+            case "api.siliconflow.cn": case "api.siliconflow.com": return new Uri("https://" + api.Host + "/v1/user/info");
         }
         return null;
     }
@@ -94,7 +95,7 @@ static class Money {
                 if ((coin == "CNY" || coin == "USD") && v != null) o[coin] = Num(v);
             }
         else {
-            object v = Json.Get(Json.Get(all, "data"), "available_balance");
+            object data = Json.Get(all, "data"), v = Json.Get(data, "available_balance") ?? Json.Get(data, "totalBalance"); // 前一个是 Kimi，后一个是硅基流动
             if (v != null) o[from.Host.EndsWith(".cn") ? "CNY" : "USD"] = Num(v);
         }
         return o.Count > 0 ? o : null;

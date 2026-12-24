@@ -1,4 +1,4 @@
-// 桌面小人的窗口：点一下、拖动、右键、摸头、调大小，把剧情（Story）画出来；闲着时变淡。截图时由外面藏起来。
+// 桌面小人的窗口：点一下、拖动、右键、摸头、调大小、接住拖来的文件，把剧情（Story）画出来；闲着时变淡。截图时由外面藏起来。
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -17,6 +17,8 @@ class Pet : Window {
     const int Bend = 230, Melt = 110; // 换姿势时蹲一下、换动作时化开，各要多久（毫秒）
     // Area：现在这块屏幕能走动的范围；Keep：挪到不出屏幕的地方
     public event Action Tapped, Dropped, Menu, Sized;
+    public event Action<string[]> Fed; // 有文件拖过来，松手了
+    public event Action<bool> Offered; // 文件拖到身上了、又拿走了
     public readonly Story Life = new Story(Environment.TickCount);
     public Func<double> Away = Native.Away, Hour = () => DateTime.Now.TimeOfDay.TotalHours;
     public Func<Rect> Area = () => Rect.Empty;
@@ -25,6 +27,8 @@ class Pet : Window {
     readonly Grid stage = new Grid();
     readonly Image face = new Image { Stretch = Stretch.Uniform }, under = new Image { Stretch = Stretch.Uniform };
     readonly ScaleTransform squash = new ScaleTransform();
+    // 文件拖到身上时亮的一圈。里面垫一层看不出的颜色，不然透明的地方接不住
+    readonly System.Windows.Shapes.Ellipse ring = new System.Windows.Shapes.Ellipse { Stroke = Look.Mark, StrokeThickness = 3, Fill = Look.B(0x02FFFFFF), Visibility = Visibility.Collapsed };
     readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
     readonly DispatcherTimer beat = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
     static readonly HashSet<string> art = new HashSet<string>(typeof(Pet).Assembly.GetManifestResourceNames());
@@ -36,7 +40,8 @@ class Pet : Window {
     int side, turns, held;
     volatile int tall;
     Point feet, put = new Point(double.NaN, 0);
-    long rolled = -1;
+    long rolled = -1, away = -1; // away：拖着的文件什么时候离开的
+    bool offered;
     // 放大到几倍；平时待的地方（左边）；现在的边长
     public double Zoom { get { return zoom; } } public double Nest { get { return home; } } double Big { get { return Side * zoom; } }
 
@@ -62,7 +67,8 @@ class Pet : Window {
         }
         stage.RenderTransformOrigin = new Point(0.5, Foot);
         stage.RenderTransform = squash;
-        Content = stage;
+        Content = new Grid { Children = { ring, stage } };
+        Drops.On(this, all => { Offer(false); Withdraw(); if (Fed != null) Fed(all); }, Offer);
         Life.Room = way => Room(way) / this.zoom;
         Load();
         Paint();
@@ -80,6 +86,7 @@ class Pet : Window {
         beat.Tick += delegate { Step(clock.ElapsedMilliseconds); };
         IsVisibleChanged += delegate {
             Reset();
+            Withdraw();
             Wake();
             if (IsVisible) { Life.Enter(); Calm(); Step(clock.ElapsedMilliseconds); }
             beat.IsEnabled = IsVisible;
@@ -117,6 +124,24 @@ class Pet : Window {
         if (moved) { Land(); return; }
         Life.Poke();
         if (Tapped != null) Tapped();
+    }
+    // ---- 拖来的文件 ----
+    public void Offer(bool on) {
+        Wake();
+        away = on ? -1 : clock.ElapsedMilliseconds; // 从一处挪到另一处也会说离开，等一下再当真
+        if (!on || offered) return;
+        offered = true;
+        ring.Visibility = Visibility.Visible;
+        Life.Hold();
+        if (Offered != null) Offered(true);
+    }
+    void Withdraw() {
+        away = -1;
+        if (!offered) return;
+        offered = false;
+        ring.Visibility = Visibility.Collapsed;
+        Life.Drop();
+        if (Offered != null) Offered(false);
     }
     /// 鼠标没按下，在头上来回扫几下就是摸头
     public void Rub(Point p, long ms) {
@@ -193,6 +218,7 @@ class Pet : Window {
     public void Step(long ms) {
         long gone = Math.Max(0, Math.Min(80, ms - last));
         last = ms;
+        if (away >= 0 && ms - away > 200) Withdraw();
         if (IsMouseOver) { if (over < 0) over = ms; if (ms - over > 700) Life.Near(); Life.Halt(); } else over = -1;
         if (Life.Step(ms, Away(), Hour())) {
             if (Life.Change == 2 && bend < 0) { bend = ms; swapped = false; } else if (Life.Change == 1 && bend < 0) {

@@ -68,7 +68,7 @@ class PastView : Grid {
                     new Border {
                         Height = 44, CornerRadius = new CornerRadius(7), Background = Look.Soft,
                         Child = new TextBlock {
-                            Text = r.Seen ? "整屏" : "文字", FontSize = 12, Foreground = Look.Mute,
+                            Text = r.Seen ? "整屏" : r.Turns.Any(s => s.Docs.Count > 0) ? "文件" : "文字", FontSize = 12, Foreground = Look.Mute,
                             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
                         }
                     });
@@ -76,7 +76,7 @@ class PastView : Grid {
             var q = Look.Text(Regex.Replace(r.Turns[0].Question, @"\s+", " "), 14, Look.Ink);
             q.TextWrapping = TextWrapping.NoWrap;
             q.TextTrimming = TextTrimming.CharacterEllipsis;
-            var when = Look.Text((r.Busy ? "正在回答…" : Past.Day(r.Local, DateTime.Now)) + (r.Turns.Count > 1 ? "　问了 " + r.Turns.Count + " 次" : ""), 12, Look.Mute);
+            var when = Look.Text((r.Busy ? r.State : Past.Day(r.Local, DateTime.Now)) + (r.Turns.Count > 1 ? "　问了 " + r.Turns.Count + " 次" : ""), 12, Look.Mute);
             when.Margin = new Thickness(0, 4, 0, 0);
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             words.Children.Add(q);

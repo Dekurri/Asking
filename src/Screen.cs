@@ -20,6 +20,14 @@ static class Native {
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
     /// 点它也不抢走别的窗口的焦点，也不出现在 Alt+Tab 里
     public static void Quiet(IntPtr h) { SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x08000000 | 0x80); }
+    [DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
+    /// 把键盘接过来。文件是从别的窗口拖来的，松手时 Windows 不让直接抢；先送一个原地不动的鼠标动作，就肯了
+    public static void Front(IntPtr h) {
+        SetForegroundWindow(h);
+        if (GetForegroundWindow() == h) return;
+        mouse_event(1, 0, 0, 0, UIntPtr.Zero);
+        SetForegroundWindow(h);
+    }
     public static void OnTop(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x13); }
     public static void Place(IntPtr h, double x, double y, double side) {
         int n = (int)Math.Round(side);
@@ -216,10 +224,11 @@ class Pic {
     public List<string> Small() { return Pictures.Small(Shot, Part, Strokes); }
 }
 
-/// 从剪贴板拿图。只在用户要粘贴时才看
+/// 从剪贴板拿图和复制的文件。只在用户要粘贴时才看
 static class Clips {
     public static Func<bool> Has = () => Look(d => Shows(d)); // 自测时换掉
     public static Func<Bitmap> Read = () => Look(d => Pick(d));
+    public static Func<string[]> Files = () => Look(d => d.GetData(Forms.DataFormats.FileDrop) as string[]); // 复制的文件，没有就是 null
 
     static T Look<T>(Func<Forms.IDataObject, T> see) {
         try { var d = Forms.Clipboard.GetDataObject(); return d == null ? default(T) : see(d); }

@@ -16,16 +16,19 @@ class Said {
     public List<string> Words = new List<string>();
     public int ByPicture, Opened;
     public bool Seen = true, Shown;
+    public Errand Errand; // 交给助手的事
+    public List<Doc> Docs = new List<Doc>(); // 拖进来的文件，只记名字和在哪
     public static Said Of(Turn t) {
         bool had = t.Pictures.Count > 0 || t.Lost;
         return new Said {
             Question = t.Question, Answer = t.Answer, Note = t.Note, By = t.By, From = t.From, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture,
-            Opened = t.Opened, Seen = had, Shown = had, Pictures = t.Load == null ? t.Small : new List<string>() // 图还在后台准备，先不碰
+            Opened = t.Opened, Seen = had, Shown = had, Errand = t.Errand, Docs = t.Docs, Pictures = t.Load == null ? t.Small : new List<string>() // 图还在后台准备，先不碰
         };
     }
     public Turn Back(bool lost, List<string> small = null) {
         var t = new Turn {
-            Question = Question, Note = Note, By = By, From = From, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost,
+            Question = Question, Note = Note, By = By, From = From, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost, Errand = Errand,
+            Docs = Docs.Select(d => new Doc { At = d.At, Small = d.Small, Folder = d.Folder }).ToList(),
             Small = small ?? new List<string>()
         };
         t.Add(Answer);
@@ -38,7 +41,10 @@ class Record {
     public string Id = ""; public long When; // 最后一次问答的时间，UTC
     public List<string> Pictures = new List<string>(); // 第一问的小图，data: 地址
     public List<Said> Turns = new List<Said>();
+    public Link Link = new Link(); // 助手那边的会话
+    public string Space = "";      // 这次对话的工作区。空的就是还没用过，用到时拿默认的
     [ScriptIgnore] public bool Busy; // 还在回答，没存下来
+    [ScriptIgnore] public string State = "正在回答…"; // 没忙完的在做什么
     [ScriptIgnore] public DateTime Local { get { return new DateTime(When, DateTimeKind.Utc).ToLocalTime(); } }
     /// 找回对话。当时的图没有存，要告诉模型看不到了
     public List<Turn> Talk() {

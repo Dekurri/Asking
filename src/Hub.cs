@@ -18,6 +18,7 @@ class Hub {
     public readonly SetView desk;
     public readonly Tray tray;
     public readonly Pet pet;
+    public readonly Bubble bubble;
     public readonly Chat chat;
     public Sheet answerWin, deskWin;
     public Sizer sizer; // 答案窗口的大小
@@ -32,6 +33,9 @@ class Hub {
     readonly HwndSource hook;
     bool unseen;  // 答完时窗口收着，用户还没看到
     int listing;  // 第几次读历史，只认最后一次
+    /// 小人要说的一句。Of：说的是哪次对话；Old：已经说过了
+    class Word { public Talk Of; public string Head, More; public bool Good, Stay, Old, Plain; } // Plain：普通回答，不是助手的事
+    Word word;    // null 就是没话说
     public double Scale { get { return scale; } }
 
     public Hub(Settings s) {
@@ -52,13 +56,25 @@ class Hub {
         desk.Shops.Changed += Named;
         tray = new Tray(s, scale, hook.Handle);
         pet = tray.Pet;
+        bubble = new Bubble(pet);
         chat = new Chat(s, client, answer, pet.Life);
 
-        chat.Ended += front => {
-            if (front) unseen = !answer.IsVisible;
+        chat.Ended += t => {
+            if (chat.Shows(t)) unseen = !answer.IsVisible;
             if (past.IsVisible) List();
+            Tell(t);
         };
-        answer.IsVisibleChanged += delegate { if (answer.IsVisible) unseen = false; };
+        chat.Need += Nod;
+        answer.Orders.Open = p => Launch(p, null);
+        answer.Orders.Near = p => Launch("explorer.exe", "/select,\"" + p + "\"");
+        answer.Orders.Browse = f => Folder(f, answerWin);
+        answer.Orders.Calls = () => set.Pet;
+        desk.Browse = f => Folder(f, deskWin);
+        answer.IsVisibleChanged += delegate {
+            if (!answer.IsVisible) return;
+            unseen = false;
+            if (word != null && chat.Shows(word.Of)) Hush();
+        };
         answer.New += Start;
         answer.More += More;
         answer.Pick.Use += Use;
@@ -80,6 +96,10 @@ class Hub {
         desk.Quit += Leave;
 
         pet.Tapped += Tap;
+        pet.Fed += all => Shoot(false, all);
+        pet.Offered += on => { if (on) bubble.Say("给我看看？", "松手就行", false, 0); else Speak(); };
+        bubble.Tapped += () => { if (word != null) Hear(); };
+        bubble.Faded += () => { if (word != null && word.Plain) word = null; else if (word != null) word.Old = true; }; // 普通回答说过就算，历史里有
         tray.CanLast = () => chat.Any;
         tray.Ask += Start;
         tray.Last += ShowAnswer;
@@ -100,6 +120,7 @@ class Hub {
     public void Shut() {
         Native.UnregisterHotKey(hook.Handle, 1);
         chat.Shut();
+        bubble.Close();
         tray.Dispose();
         hook.Dispose();
     }
@@ -116,14 +137,79 @@ class Hub {
         if (!Uri.TryCreate(url, UriKind.Absolute, out to) || to.Scheme != "https" && to.Scheme != "http") return;
         try { Process.Start(new ProcessStartInfo(to.AbsoluteUri) { UseShellExecute = true }); } catch (Exception) { }
     }
+    /// 打开做好的文件，或者它在的文件夹
+    static void Launch(string what, string with) {
+        try { Process.Start(new ProcessStartInfo(what, with ?? "") { UseShellExecute = true }); }
+        catch (Exception) { MessageBox.Show("打不开，可能已经挪走了：" + what, "Asking"); }
+    }
+    /// 让用户挑个文件夹当工作区。太大的、系统的不让选。over：盖在哪个窗口上面
+    static string Folder(string from, Window over) {
+        using (var d = new Forms.FolderBrowserDialog { SelectedPath = from, Description = "选一个文件夹当工作区：助手在里面随便看，做好的文件也放这里。" }) {
+            if (d.ShowDialog(new Owner { Handle = new WindowInteropHelper(over).Handle }) != Forms.DialogResult.OK) return null;
+            if (Gate.Fits(d.SelectedPath)) return d.SelectedPath;
+            MessageBox.Show(over, "这里范围太大，或者是系统和软件用的地方。换一个小一点的文件夹。", "Asking");
+            return null;
+        }
+    }
+    class Owner : Forms.IWin32Window { public IntPtr Handle { get; set; } }
+    /// 助手有一步清单里没有，要用户点头：把窗口叫出来。正截着屏、正写着字就不打断，让小人说一声
+    void Nod(Talk t) {
+        bool front = chat.Shows(t), typing = answer.Busy || answer.Field.Text.Length > 0 || answer.Field.Pics.Count + answer.Field.Docs.Count > 0;
+        if (ask != null || big != null || !front && typing) {
+            if (!front && typing) answer.Tell("后台那件事在等你点头，去“历史”里点开它");
+            Tell(t);
+            return;
+        }
+        if (!front) chat.Waiting();
+        Bring();
+    }
+    void Bring() {
+        if (answerWin == null) Place(Forms.Screen.PrimaryScreen.Bounds, System.Drawing.Rectangle.Empty);
+        ShowAnswer();
+    }
+
+    // ---- 小人说一声 ----
+    /// 答完了，或者助手的事到了哪一步。用户正看着就不用说；自己叫停的也不用说
+    void Tell(Talk t) {
+        var e = t.Last.Errand;
+        if (e == null && !set.Pet) return; // 小人关着，攒着的旧话以后再说就怪了
+        if (chat.Shows(t) && answer.IsVisible || t.Last.Note == Talk.Halted || e != null && (e.Step == Step.Off || e.Halted)) return;
+        if (word != null && word.Of != t && !word.Plain && (e == null || word.Of.Last.Errand != null && word.Of.Last.Errand.Asking != null)) return; // 助手的事还没看，别被普通回答盖掉；正卡着等用户的，谁都不能盖
+        var w = new Word { Of = t, More = "点我看", Plain = e == null };
+        int did = e == null ? 0 : e.Todo.Count(j => j.Did), fine = e == null ? 0 : e.Todo.Count(j => j.Fine);
+        if (e == null) { w.Head = !t.Failed ? "答好了" : t.Last.Answer.Length > 0 ? "没答完" : "没答上来"; w.Good = !t.Failed; }
+        else if (e.Asking != null) { w.Head = "有一步等你点头"; w.Stay = true; }
+        else if (e.Homeless) { w.Head = "先给我选个工作区"; w.More = "点我选"; }
+        else if (e.Step == Step.List) { w.Head = "清单列好了"; w.More = "点我看，勾上的才做"; }
+        else if (e.Step != Step.Done) w.Head = "清单没列出来";
+        else if (did + fine == e.Todo.Count) { w.Head = did > 0 ? "做好了 " + did + " 件" : "看过了，没有改动"; w.Good = did > 0; }
+        else w.Head = "没做完" + (did > 0 ? "，做好 " + did + " 件" : "");
+        word = w;
+        pet.Wake();
+        pet.Life.Call();
+        Speak();
+    }
+    /// 有没说完的就说；小人藏着的时候，等它出来再说
+    void Speak() {
+        if (word == null || word.Old) bubble.Hide(); else bubble.Say(word.Head, word.More, word.Good, word.Stay ? 0 : Bubble.Brief);
+    }
+    void Hush() { word = null; bubble.Hide(); }
+    /// 点了气泡或小人：打开说的那次对话。正写着的字带过去，别弄丢了
+    void Hear() {
+        var t = word.Of;
+        Hush();
+        if (!chat.Shows(t)) { var rest = answer.Field.Take(); chat.Reopen(t.Kept); answer.Field.Give(rest); }
+        Bring();
+    }
     static void Copy(string t) {
         try { Forms.Clipboard.SetDataObject(t.Replace("\n", "\r\n"), true, 5, 60); }
         catch (System.Runtime.InteropServices.ExternalException) { }
     }
-    void ShowPet() { tray.Show(ask != null || big != null); }
-    /// 点一下小人：还在回答，就只把答案收起来或叫回来；答完了还没看，先给看；没这些事才是提问
+    void ShowPet() { tray.Show(ask != null || big != null); Speak(); }
+    /// 点一下小人：有话要说，先给看；还在回答，就只把答案收起来或叫回来；答完了还没看，先给看；没这些事才是提问
     void Tap() {
-        if (chat.Busy && answerWin.IsVisible) answerWin.Hide();
+        if (word != null && !(word.Plain && chat.Busy)) Hear(); // 窗口里正答着：点小人还是收起、叫回，要看后台那个就点气泡
+        else if (chat.Busy && answerWin.IsVisible) answerWin.Hide();
         else if (chat.Busy || unseen && chat.Any) ShowAnswer();
         else Start();
     }
@@ -179,6 +265,7 @@ class Hub {
         if (mine == listing) past.Fill(chat.With(all), chat.Any);
     }
     void Forget(Record r) {
+        if (word != null && (r == null || word.Of.Kept.Id == r.Id)) Hush();
         bool mine = chat.Forget(r), ok = Past.Delete(r);
         if (r == null || mine || !ok) ShowPast();
     }
@@ -188,10 +275,10 @@ class Hub {
     public void Start() { Shoot(false); }
     /// 再截一张图，接着现在这次聊
     public void More() { if (!answer.Busy) Shoot(true); }
-    /// 截屏，进入框选和提问。只截鼠标所在的那块屏幕
-    void Shoot(bool more) {
+    /// 截屏，进入框选和提问。只截鼠标所在的那块屏幕。files：拖给小人的文件
+    void Shoot(bool more, string[] files = null) {
         if (big != null) { big.Activate(); return; }
-        if (ask != null) { ask.Activate(); return; }
+        if (ask != null) { ask.Activate(); if (files != null) view.Field.Add(files); return; }
         if (!set.Now.Ready) { OpenDesk(); desk.Tell("先把接口填好，再来问。", Look.Bad); return; }
         var before = Native.GetForegroundWindow();
         if (before == hook.Handle && tray.Front != IntPtr.Zero) before = tray.Front;
@@ -204,6 +291,7 @@ class Hub {
         Draft rest = null;
         if (more) { rest = answer.Field.Take(); rest.Search = chat.Search; }
         var mine = view = new AskView(shot, scale, set, client, rest);
+        if (files != null) mine.Field.Add(files);
         var win = ask = Cover(r, mine);
         Action close = () => {
             ask = null;
@@ -219,6 +307,7 @@ class Hub {
             shot.Dispose();
             if (had) answerWin.Show();
             if (more) { answerWin.Activate(); answer.Input.Focus(); }
+            if (chat.Asks) Bring(); // 刚才在截屏，没打断
         };
         mine.Send += d => {
             var box = mine.Part;
@@ -236,7 +325,7 @@ class Hub {
         win.Closing += (o, e) => { if (ask == win) { e.Cancel = true; win.Dispatcher.BeginInvoke(new Action(mine.Quit)); } };
         win.Show();
         win.Activate();
-        Native.SetForegroundWindow(new WindowInteropHelper(win).Handle);
+        Native.Front(new WindowInteropHelper(win).Handle);
         mine.Input.Focus();
     }
     /// 把一张小图放大，在上面圈重点。from：从哪个窗口点开的；done：关掉以后
@@ -262,7 +351,7 @@ class Hub {
     GdiBitmap Take(System.Drawing.Rectangle r) {
         if (answerWin != null) answerWin.Hide();
         if (deskWin != null) deskWin.Hide();
-        pet.Hide();
+        pet.Hide(); // 气泡跟着它一起躲
         Native.DwmFlush();
         Native.DwmFlush();
         try { return Grab(r); } catch (System.ComponentModel.Win32Exception) { return null; }

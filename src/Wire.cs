@@ -112,10 +112,11 @@ abstract class Wire : Json {
         var each = t.Pasted.Select((zoom, i) => "第 " + (n + i + 1) + " 张图是" + (zoom ? "把前一张里我圈的地方放大了" : "我贴进来的"));
         return screen + string.Join("；", each) + "。";
     }
-    /// 问题的文字，前面说明附的图
+    /// 问题的文字，前面是拖进来的文件，和附的图是什么
     protected static string Words(Turn t) {
-        return t.Pictures.Count > 0 ? "（" + Tell(t) + "）\n" + t.Question
-            : t.Lost ? "（当时附了图，现在已经看不到了，只剩下面的文字。）\n" + t.Question : t.Question;
+        string files = string.Join("\n", t.Docs.Select(d => d.Tell(t.Judge)));
+        return (files.Length > 0 ? files + "\n\n" : "") + (t.Pictures.Count > 0 ? "（" + Tell(t) + "）\n" + t.Question
+            : t.Lost ? "（当时附了图，现在已经看不到了，只剩下面的文字。）\n" + t.Question : t.Question);
     }
     /// data:image/png;base64,…… 拆成类型和内容
     protected static string[] Split(string picture) {

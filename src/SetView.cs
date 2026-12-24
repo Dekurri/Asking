@@ -17,9 +17,12 @@ class SetView : StackPanel {
     public readonly ShopView Shops;
     readonly RadioButton[] size = new RadioButton[3], coin = new RadioButton[2];
     readonly CheckBox web, only, show, pet, walk, boot;
-    readonly TextBlock bootSay;
+    readonly TextBlock bootSay, space = Look.Text("", 13.5, Look.Ink);
+    readonly Grid spaceRow;
+    readonly Button pickSpace;
     bool filling;
     public Func<int, int, bool> Hotkey = (m, v) => true;
+    public Func<string, string> Browse = f => null; // 让用户挑一个文件夹，null 就是没挑
     public event Action Close, Quit, Pet;
 
     public static Grid Field(string name, UIElement e) {
@@ -83,6 +86,14 @@ class SetView : StackPanel {
         web.Click += delegate { set.Search = web.IsChecked == true; set.Save(); };
         only.Click += delegate { set.Whole = only.IsChecked == true; set.Save(); };
         Children.Add(Field("默认打开", Look.Row(web, only)));
+        space.TextWrapping = TextWrapping.NoWrap;
+        space.TextTrimming = TextTrimming.CharacterEllipsis;
+        space.MaxWidth = 250;
+        pickSpace = Look.Button("Chip", "", () => { string to = Browse(set.Aide.Space); if (to == null) return; set.Aide.Space = to; set.Save(); Where(); });
+        pickSpace.FontSize = 12.5;
+        pickSpace.Margin = new Thickness(12, 0, 0, 0);
+        spaceRow = Field("工作区", Look.Row(space, pickSpace));
+        Children.Add(spaceRow);
         show = Look.Switch("", true);
         show.Margin = new Thickness(-7, 0, 12, 0);
         show.Click += delegate { set.ShowThought = show.IsChecked == true; set.Save(); };
@@ -139,14 +150,27 @@ class SetView : StackPanel {
         walk.IsEnabled = set.Pet;
         boot.IsChecked = Boot.On;
         bootSay.Text = BootSays;
+        Where();
         size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true;
         coin[set.Coin == "USD" ? 1 : 0].IsChecked = true;
         filling = false;
+    }
+    /// 助手默认的工作区。没装助手就用不上，不显示
+    void Where() {
+        string now = set.Aide.Space;
+        spaceRow.Visibility = Agy.Here ? Visibility.Visible : Visibility.Collapsed;
+        space.Text = now.Length > 0 ? FolderMenu.Nice(now) : "还没选，第一次让助手做事时会问你";
+        space.Foreground = now.Length > 0 ? Look.Ink : Look.Mute;
+        space.FontSize = now.Length > 0 ? 13.5 : 12.5;
+        space.ToolTip = (now.Length > 0 ? now + "。" : "") + "助手在这个文件夹里随便看，做好的文件也放这里。改了只管以后新的对话。";
+        pickSpace.Content = now.Length > 0 ? "换一个…" : "选文件夹…";
     }
     const string BootSays = "登录 Windows 后自己打开，安静待在右下角";
     public CheckBox BootBox { get { return boot; } }
     public CheckBox WalkBox { get { return walk; } }
     // 自测用
+    public string Space { get { return spaceRow.Visibility == Visibility.Visible ? space.Text + "/" + pickSpace.Content : ""; } }
+    public Button SpaceButton { get { return pickSpace; } }
     public CheckBox ShowBox { get { return show; } }
     public RadioButton[] Coin { get { return coin; } }
     public void Pressed(Key k, ModifierKeys mod) {
