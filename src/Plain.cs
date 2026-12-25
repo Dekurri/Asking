@@ -34,9 +34,7 @@ static class Plain {
         foreach (var f in o.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance)) {
             if (f.IsDefined(typeof(ScriptIgnoreAttribute), false)) continue;
             object now = Neat(f.GetValue(o)), old = Neat(f.GetValue(fresh));
-            var many = now as ICollection;
-            if (many != null && many.Count == 0 && old != null || Equals(now, old)) continue;
-            if (old != null && !Simple(now) && !(now is IEnumerable) && !Changed(now).Any()) continue;
+            if (Any(now, "") == Any(old, "")) continue;
             yield return new KeyValuePair<string, object>(f.Name, now);
         }
     }

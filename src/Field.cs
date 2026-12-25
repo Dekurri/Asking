@@ -59,6 +59,10 @@ class Field : Grid {
         Children.Add(Look.At(Input, 1, 0));
     }
     public string Text { get { return Input.Text.Trim(); } }
+    /// 点了按钮要发的话 word：已经打了字的，一起带上
+    public string With(string word) { return word == null ? Text : Text.Length == 0 ? word : word + "：" + Text; }
+    /// 放了图或者文件
+    public bool Holds { get { return pics.Count > 0 || docs.Count > 0; } }
     /// 贴进来的图
     public IList<Pic> Pics { get { return pics; } }
     public IList<Doc> Docs { get { return docs; } }

@@ -34,9 +34,7 @@ class AskView : Grid {
     };
     readonly TextBlock tip, keys;
     public readonly Pick Pick;
-    readonly StackPanel chips = new StackPanel { Orientation = Orientation.Horizontal };
-    readonly WrapPanel own = new WrapPanel { Margin = new Thickness(0, 10, 0, -6) }; // 用户自己加的按钮
-    readonly Settings set;
+    readonly Chips chips;
     Quick quick;                     // 按了哪个按钮的快捷键：框完就发它的话。null 就是平常提问
     readonly TranslateTransform shift = new TranslateTransform();
     readonly DispatcherTimer turn = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
@@ -62,13 +60,13 @@ class AskView : Grid {
     /// 要单独放大的那一块：框住的地方；带整个屏幕时，是圈的地方
     public System.Drawing.Rectangle? Part { get { var s = Seen; return s == null ? null : s.Part; } }
     /// 有没有图和文件要发。没有就是单纯提问
-    public bool Sees { get { return Seen != null || field.Pics.Count > 0 || field.Docs.Count > 0; } }
+    public bool Sees { get { return Seen != null || field.Holds; } }
 
     /// scale：一个界面单位等于几个屏幕像素；rest：接着问时，已经写了一半的
     public AskView(GdiBitmap shot, double scale, Settings set, Client with = null, Draft rest = null, Quick quick = null) {
         Shot = shot;
-        this.set = set;
         this.quick = quick;
+        chips = new Chips(set, Go);
         this.scale = scale;
         this.with = with ?? new Client(set);
         Pick = new Pick(set, 210) { Margin = new Thickness(0, 0, 8, 0) };
@@ -157,31 +155,17 @@ class AskView : Grid {
         var top = new DockPanel();
         foreach (var e in new UIElement[] { cross, field }) top.Children.Add(e);
 
-        Fill();
-        var bottom = Look.Ends(chips, Look.Row(All, Web, Pick, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null))));
+        var bottom = Look.Row(All, Web, Pick, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null)));
+        bottom.HorizontalAlignment = HorizontalAlignment.Right;
         bottom.Margin = new Thickness(0, 12, 0, 0);
         var body = new StackPanel { Margin = new Thickness(18, 14, 16, 14) };
         body.Children.Add(top);
-        body.Children.Add(own);
+        body.Children.Add(chips);
         body.Children.Add(bottom);
         return body;
     }
-    /// 常用的话：现成的四个在开关左边，用户自己加的单独一排。名字一样的，用户的顶掉现成的
-    void Fill() {
-        chips.Children.Clear();
-        own.Children.Clear();
-        foreach (var r in Quick.Ready) chips.Children.Add(Chip(set.Quicks.FirstOrDefault(q => q.Name == r.Name) ?? r, 0));
-        foreach (var q in set.Quicks.Where(q => Quick.Ready.All(r => r.Name != q.Name))) own.Children.Add(Chip(q, 6));
-    }
-    UIElement Chip(Quick q, double under) {
-        var b = Look.Button("Chip", q.Name, () => Go(q.Say));
-        b.FontSize = 13;
-        b.Margin = new Thickness(0, 0, 8, under);
-        if (set.Quicks.Contains(q)) b.ToolTip = q.Say + (q.Vk == 0 ? "" : "\n快捷键 " + q.Key + "，按了框完就发");
-        return b;
-    }
     /// 在设置里加了、改了按钮
-    public void Renew() { Fill(); Refresh(); }
+    public void Renew() { chips.Fill(); Refresh(); }
     /// 已经在这个画面里，又按了一个按钮的快捷键：框好了就直接发，没框就等框完再发
     public void Use(Quick q) {
         if (Sees) { Go(q.Say); return; }
@@ -291,8 +275,7 @@ class AskView : Grid {
     void Refresh() {
         Paint(Box);
         field.Show(Seen);
-        chips.Visibility = Sees ? Visibility.Visible : Visibility.Hidden;
-        own.Visibility = Sees && own.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        chips.On = Sees;
         Tip(false);
         tip.Text = blank ? "画面是一片纯色，可能没截到。游戏请改成“无边框窗口”再试"
             : Whole ? "按住鼠标直接圈出重点；不圈也行"
@@ -325,9 +308,7 @@ class AskView : Grid {
     public void Quit() { if (Cancel != null) Cancel(); }
     /// word：点了哪个按钮，发它的话；从快捷键来的，不点也是发它的。已经打了字的话，一起带上
     public void Go(string word) {
-        string s = field.Text;
-        if (word == null && quick != null) word = quick.Say;
-        if (word != null) s = s.Length == 0 ? word : word + "：" + s;
+        string s = field.With(word ?? (quick == null ? null : quick.Say));
         if (s.Length == 0 && Sees) s = Draft.Blank(Seen != null || field.Pics.Count > 0);
         if (s.Length == 0) { Input.Focus(); return; }
         Note();

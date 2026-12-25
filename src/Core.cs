@@ -26,7 +26,7 @@ class Settings {
     public double Wide = 500, High = 640; public bool Tall; // 答案窗口多大；Tall：拉到和屏幕一样高
     public int Using;                           // 正在用哪家
     public Aide Aide = new Aide();              // 交给助手时用的
-    public List<Quick> Quicks = new List<Quick>(); // 用户自己加的按钮
+    public List<Quick> Quicks = Quick.Ready(); // 我的按钮
     public List<Shop> Shops = new List<Shop>(); // 存了哪几家供应商。最长，写在文件最后
 
     public static string Where = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json");

@@ -32,6 +32,7 @@ class AnswerView : Grid {
     readonly ScrollViewer scroll = Look.Scroll();
     readonly TextBlock status = Look.Text("", 12.5, Look.Mute), cost = Look.Text("", 12.5, Look.Mute);
     readonly Field field = new Field(14, 30, 100);
+    readonly Chips chips;
     readonly Settings set;
     Button send, copy, hand, snap, fresh;
     Border line;     // 接着问的那一条
@@ -60,12 +61,13 @@ class AnswerView : Grid {
 
     public AnswerView(Settings s) {
         set = s;
+        chips = new Chips(s, Go);
         Pick = new Pick(s, 150);
         foreach (bool rest in new[] { false, true, false, false })
             RowDefinitions.Add(new RowDefinition { Height = rest ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         scroll.Content = list;
         scroll.PreviewMouseWheel += (o, e) => { scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * 0.6); e.Handled = true; };
-        field.Changed += () => Say(hint);
+        field.Changed += () => { Say(hint); Offer(); };
         field.Big += p => { if (Big != null) Big(p); };
         Drops.On(this, all => Here.Add(all));
         Children.Add(Look.At(MakeHead(), 0, 0));
@@ -136,10 +138,24 @@ class AnswerView : Grid {
         ToolTipService.SetShowOnDisabled(snap, true);
         var row = Look.Ends(field, Look.Row(Pick, snap, send));
         row.Margin = new Thickness(12, 6, 7, 6);
+        chips.Margin = new Thickness(12, 0, 0, 12);
+        var all = new StackPanel();
+        all.Children.Add(row);
+        all.Children.Add(chips);
         return new Border {
-            Child = row, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Look.Line,
+            Child = all, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Look.Line,
             Background = Brushes.White, Margin = new Thickness(16, 0, 16, 16)
         };
+    }
+    /// 放了图或文件，按钮就出来；还在回答时发不了，先收着
+    void Offer() { chips.On = field.Holds && !busy; }
+    /// 设置里的按钮变了
+    public void Renew() { chips.Fill(); Offer(); }
+    /// 按了一个按钮的快捷键：这里放着图或文件，就直接发，接着这次聊。没放、或者现在发不了，返回 false
+    public bool Use(Quick q) {
+        if (!IsVisible || busy || clarify != null || !field.Holds) return false;
+        Go(q.Say);
+        return true;
     }
     /// 点了“交给助手…”：先问清楚想做什么，这时不显示接着问的输入框，免得两个框分不清
     void AskTask() {
@@ -160,9 +176,13 @@ class AnswerView : Grid {
         Working(busy, status.Text);
     }
     void Halt() { if (Stop != null) Stop(); }
-    public void Go() {
-        if (busy || field.Text.Length == 0 && field.Pics.Count == 0 && field.Docs.Count == 0) return;
+    public void Go() { Go(null); }
+    /// word：点了哪个按钮，发它的话
+    public void Go(string word) {
+        string s = field.With(word);
+        if (busy || s.Length == 0 && !field.Holds) return;
         var d = field.Take();
+        d.Text = s;
         if (d.Text.Length == 0) d.Text = Draft.Blank(d.Pics.Count > 0);
         if (Ask != null) Ask(d);
     }
@@ -251,6 +271,7 @@ class AnswerView : Grid {
     }
     public void Working(bool on, string say) {
         busy = on;
+        Offer();
         status.Text = say;
         status.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         cost.Visibility = on ? Visibility.Collapsed : Visibility.Visible;

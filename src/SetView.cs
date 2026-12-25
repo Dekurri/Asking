@@ -59,7 +59,7 @@ class SetView : StackPanel {
     }
 
     public SetView(Settings s) {
-        set = s; Margin = new Thickness(20, 16, 30, 18); Width = 530;
+        set = s; Margin = new Thickness(20, 16, 32, 18); Width = 528; // 宽度是 4 的倍数，缩放成 175% 也是整像素，伸到边上的 × 才不会被切
         var cross = Look.Button("Plain", "×", () => { if (Close != null) Close(); });
         cross.FontSize = 20;
         var title = Look.Text("设置", 17, Look.Ink);
@@ -67,7 +67,7 @@ class SetView : StackPanel {
         var ver = Look.Text(Boot.Version, 12.5, Look.Mute);
         ver.Margin = new Thickness(10, 4, 0, 0);
         var head = Look.Ends(Look.Row(title, ver), cross);
-        head.Margin = new Thickness(10, 0, -10, 14);
+        head.Margin = new Thickness(10, 0, -8, 14);
         Children.Add(head);
         Shops = new ShopView(s);
         Children.Add(Shops);

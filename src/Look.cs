@@ -159,13 +159,13 @@ static class Look {
     public static UIElement Card(ImageSource s, double high, Action open, Action drop) {
         var pic = (FrameworkElement)Thumb(s, high);
         pic.ToolTip = "点开放大，圈重点";
-        pic.Margin = new Thickness(0, 6, 7, 0);
+        pic.Margin = new Thickness(0, 8, 8, 0);
         var face = Button("Bare", pic, open);
         var x = Button("Drop", Icon(Cross, 7, Ink, 1.3), drop);
         x.ToolTip = "去掉这张图";
         x.HorizontalAlignment = HorizontalAlignment.Right;
         x.VerticalAlignment = VerticalAlignment.Top;
-        var g = new Grid { Margin = new Thickness(0, 0, 5, 6) };
+        var g = new Grid { Margin = new Thickness(0, 0, 4, 4) };
         g.Children.Add(face);
         g.Children.Add(x);
         return g;

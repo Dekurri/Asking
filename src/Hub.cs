@@ -27,6 +27,7 @@ class Hub {
     public MarkView mark;
     public Func<System.Drawing.Rectangle, GdiBitmap> Grab = Shot.Take;
     public Func<int, int, int, bool> Hot; // 登记快捷键：编号、组合键；组合键是 0 就是不要了。自测时换掉
+    public Func<bool> Front;               // 正在答案窗口里，自测时换掉
     const int Main = 1, Trial = 2, Own = 10; // 编号：提问的；试一下有没有被占的；从 Own 起，我的按钮一个一个
     int armed;    // 给几个按钮登记过
     readonly Settings set;
@@ -49,11 +50,12 @@ class Hub {
             return IntPtr.Zero;
         });
         Hot = Register;
+        Front = () => answerWin != null && answerWin.IsActive;
         client = new Client(s);
         answer = new AnswerView(s) { Cost = t => client.Cost(t), Open = Browse, Copied = Copy };
         desk = new SetView(s) { Hotkey = Change };
         desk.Quicks.Free = (m, v) => { bool ok = Hot(Trial, m, v); Hot(Trial, 0, 0); return ok; };
-        desk.Quicks.Changed = () => { if (view != null) view.Renew(); return Arm(); };
+        desk.Quicks.Changed = () => { if (view != null) view.Renew(); answer.Renew(); return Arm(); };
         desk.Shops.Ask = p => client.List(p);
         desk.Shops.Try = (p, m) => client.Test(p, m, Pictures.Number("4827"), "4827");
         desk.Shops.Use += Use;
@@ -158,7 +160,11 @@ class Hub {
         var box = desk.Listening;
         if (box != null) box.Got(k & 7, k >> 16 & 0xFFFF);
         else if (n == Main) Start();
-        else if (n >= Own && n - Own < set.Quicks.Count) Shoot(false, null, set.Quicks[n - Own]);
+        else if (n >= Own && n - Own < set.Quicks.Count) Press(set.Quicks[n - Own]);
+    }
+    /// 按了一个按钮的快捷键。正在答案窗口里、又放好了图或文件，就直接发；不然截屏，框完再发
+    void Press(Quick q) {
+        if (!Front() || !answer.Use(q)) Shoot(false, null, q);
     }
     static void Browse(string url) {
         Uri to;
