@@ -26,7 +26,9 @@ class Hub {
     public AskView view;
     public MarkView mark;
     public Func<System.Drawing.Rectangle, GdiBitmap> Grab = Shot.Take;
-    public Func<int, int, bool> Hot; // 登记快捷键，自测时换掉
+    public Func<int, int, int, bool> Hot; // 登记快捷键：编号、组合键；组合键是 0 就是不要了。自测时换掉
+    const int Main = 1, Trial = 2, Own = 10; // 编号：提问的；试一下有没有被占的；从 Own 起，我的按钮一个一个
+    int armed;    // 给几个按钮登记过
     readonly Settings set;
     readonly double scale;
     readonly Grid pages = new Grid();
@@ -43,13 +45,15 @@ class Hub {
         using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
         hook = new HwndSource(new HwndSourceParameters("Asking") { Width = 0, Height = 0, WindowStyle = 0 });
         hook.AddHook((IntPtr h, int m, IntPtr w, IntPtr l, ref bool done) => {
-            if (m == 0x312) { done = true; Start(); } // 按了快捷键
+            if (m == 0x312) { done = true; Heard(w, l); }
             return IntPtr.Zero;
         });
         Hot = Register;
         client = new Client(s);
         answer = new AnswerView(s) { Cost = t => client.Cost(t), Open = Browse, Copied = Copy };
-        desk = new SetView(s) { Hotkey = (m, v) => Hot(m, v) };
+        desk = new SetView(s) { Hotkey = Change };
+        desk.Quicks.Free = (m, v) => { bool ok = Hot(Trial, m, v); Hot(Trial, 0, 0); return ok; };
+        desk.Quicks.Changed = () => { if (view != null) view.Renew(); return Arm(); };
         desk.Shops.Ask = p => client.List(p);
         desk.Shops.Try = (p, m) => client.Test(p, m, Pictures.Number("4827"), "4827");
         desk.Shops.Use += Use;
@@ -111,26 +115,50 @@ class Hub {
     /// 接口填好了就安静待着，看得到小人就够了；boot：开机自己启动的
     public void Open(bool boot) {
         tray.Open();
-        bool ok = Hot(set.Mod, set.Vk);
+        bool ok = Hot(Main, set.Mod, set.Vk);
+        string mine = Arm();
         ShowPet();
-        if (!ok || !set.Now.Ready || !boot && !set.Pet) OpenDesk();
-        string say = set.Trouble + (ok ? "" : "快捷键 " + SetView.KeyName(set.Mod, set.Vk) + " 被别的软件占用了，在下面换一个。");
+        if (!ok || mine.Length > 0 || !set.Now.Ready || !boot && !set.Pet) OpenDesk();
+        string say = set.Trouble + (ok ? "" : "快捷键 " + SetView.KeyName(set.Mod, set.Vk) + " 被别的软件占用了，在下面换一个。") + mine;
         if (say.Length > 0) desk.Tell(say, Look.Bad);
     }
     public void Shut() {
-        Native.UnregisterHotKey(hook.Handle, 1);
         chat.Shut();
         bubble.Close();
         tray.Dispose();
         hook.Dispose();
     }
     static void Leave() { Sheet.Leaving = true; Application.Current.Shutdown(); }
-    /// 换快捷键。新的不行，就还用原来的
-    bool Register(int mod, int vk) {
-        Native.UnregisterHotKey(hook.Handle, 1);
-        if (Native.RegisterHotKey(hook.Handle, 1, (uint)mod | 0x4000, (uint)vk)) return true;
-        Native.RegisterHotKey(hook.Handle, 1, (uint)set.Mod | 0x4000, (uint)set.Vk);
+
+    // ---- 快捷键 ----
+    /// 同一个编号先去掉原来的。程序退出、窗口没了，Windows 自己会全部去掉
+    bool Register(int id, int mod, int vk) {
+        Native.UnregisterHotKey(hook.Handle, id);
+        return vk == 0 || Native.RegisterHotKey(hook.Handle, id, (uint)mod | 0x4000, (uint)vk);
+    }
+    /// 换提问的快捷键。新的不行，就还用原来的
+    bool Change(int mod, int vk) {
+        if (Hot(Main, mod, vk)) return true;
+        Hot(Main, set.Mod, set.Vk);
         return false;
+    }
+    /// 我的按钮，快捷键全部重新登记。返回没登记上的是哪几个
+    string Arm() {
+        while (armed > 0) Hot(Own + --armed, 0, 0);
+        var bad = new System.Collections.Generic.List<string>();
+        foreach (var q in set.Quicks) {
+            if (q.Vk != 0 && !Hot(Own + armed, q.Mod, q.Vk)) bad.Add("“" + q.Name + "”的 " + q.Key);
+            armed++;
+        }
+        return bad.Count == 0 ? "" : "我的按钮里，" + string.Join("、", bad) + " 被别的软件占用了，点开它换一个。";
+    }
+    /// 按了快捷键。设置里正等着按组合键的话，这一下是按给它的，不提问
+    public void Heard(IntPtr id, IntPtr keys) {
+        int n = (int)id.ToInt64(), k = (int)keys.ToInt64();
+        var box = desk.Listening;
+        if (box != null) box.Got(k & 7, k >> 16 & 0xFFFF);
+        else if (n == Main) Start();
+        else if (n >= Own && n - Own < set.Quicks.Count) Shoot(false, null, set.Quicks[n - Own]);
     }
     static void Browse(string url) {
         Uri to;
@@ -287,10 +315,10 @@ class Hub {
     public void Start() { Shoot(false); }
     /// 再截一张图，接着现在这次聊
     public void More() { if (!answer.Busy) Shoot(true); }
-    /// 截屏，进入框选和提问。只截鼠标所在的那块屏幕。files：拖给小人的文件
-    void Shoot(bool more, string[] files = null) {
+    /// 截屏，进入框选和提问。只截鼠标所在的那块屏幕。files：拖给小人的文件；quick：按了哪个按钮的快捷键
+    void Shoot(bool more, string[] files = null, Quick quick = null) {
         if (big != null) { big.Activate(); return; }
-        if (ask != null) { ask.Activate(); if (files != null) view.Field.Add(files); return; }
+        if (ask != null) { ask.Activate(); if (files != null) view.Field.Add(files); if (quick != null) view.Use(quick); return; }
         if (!set.Now.Ready) { OpenDesk(); desk.Tell("先把接口填好，再来问。", Look.Bad); return; }
         var before = Native.GetForegroundWindow();
         if (before == hook.Handle && tray.Front != IntPtr.Zero) before = tray.Front;
@@ -302,7 +330,7 @@ class Hub {
         // 接着问：写了一半的一起带过去，开关和这次对话现在用的一样
         Draft rest = null;
         if (more) { rest = answer.Field.Take(); rest.Search = chat.Search; }
-        var mine = view = new AskView(shot, scale, set, client, rest);
+        var mine = view = new AskView(shot, scale, set, client, rest, quick);
         if (files != null) mine.Field.Add(files);
         var win = ask = Cover(r, mine);
         Action close = () => {

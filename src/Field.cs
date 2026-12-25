@@ -162,6 +162,10 @@ class Field : Grid {
 static class Tips {
     public static int Start; // 每次打开从下一句说起
     public const string Got = "图收到啦！直接按回车，我就给你解释一下", File = "文件收到啦！想让我拿它做什么？";
+    /// 按了哪个按钮的快捷键，还没框
+    public static List<string> Quick(string name) {
+        return new List<string> { "“" + name + "”准备好啦！框住哪儿，松手就发", "想多说一句？先在这里打字，再去框", "不框也行，打好字直接按回车" };
+    }
     /// web：联网开没开，这家接口没有的就是 null；tunes：思考能不能调；pasted：贴了图；given：拖进来了文件
     public static List<string> For(bool box, bool whole, bool marked, bool? web, bool tunes, bool pasted = false, bool given = false) {
         var o = new List<string>();

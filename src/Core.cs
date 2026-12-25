@@ -26,6 +26,7 @@ class Settings {
     public double Wide = 500, High = 640; public bool Tall; // 答案窗口多大；Tall：拉到和屏幕一样高
     public int Using;                           // 正在用哪家
     public Aide Aide = new Aide();              // 交给助手时用的
+    public List<Quick> Quicks = new List<Quick>(); // 用户自己加的按钮
     public List<Shop> Shops = new List<Shop>(); // 存了哪几家供应商。最长，写在文件最后
 
     public static string Where = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json");
@@ -68,6 +69,7 @@ class Settings {
         s.Think = true;
         if (s.Aide.Levels.ContainsValue(null) || s.Aide.Model == null || s.Aide.Space == null) throw new FormatException();
         if (!Gate.Fits(s.Aide.Space)) s.Aide.Space = "";
+        if (s.Quicks.Any(q => q == null || q.Name == null || q.Say == null)) throw new FormatException();
         // 自己动手改的，可能写过头
         s.Size = Math.Max(0, Math.Min(2, s.Size));
         s.Wide = Math.Max(Sizer.Narrow - Sheet.Edge * 2, s.Wide);

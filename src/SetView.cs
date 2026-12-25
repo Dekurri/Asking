@@ -12,9 +12,9 @@ using System.Windows.Media;
 /// 设置页的内容
 class SetView : StackPanel {
     readonly Settings set;
-    readonly TextBlock keySay;
-    readonly TextBox hot;
+    public readonly KeyBox Hot;
     public readonly ShopView Shops;
+    public readonly QuickView Quicks;
     readonly RadioButton[] size = new RadioButton[3], coin = new RadioButton[2];
     readonly CheckBox web, only, show, pet, walk, boot;
     readonly TextBlock bootSay, space = Look.Text("", 13.5, Look.Ink);
@@ -71,15 +71,11 @@ class SetView : StackPanel {
         Children.Add(head);
         Shops = new ShopView(s);
         Children.Add(Shops);
-        hot = Box();
-        hot.Width = 130;
-        hot.IsReadOnly = true;
-        hot.Cursor = Cursors.Hand;
         Children.Add(new Border { Height = 1, Background = Look.Line, Margin = new Thickness(10, 5, 0, 16) });
-        keySay = Look.Text("点一下，再按新的组合键", 12.5, Look.Mute);
-        keySay.Margin = new Thickness(12, 0, 0, 0);
-        Children.Add(Field("快捷键", Look.Row(hot, keySay)));
-        hot.PreviewKeyDown += (o, e) => { e.Handled = true; Pressed(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers); };
+        Hot = new KeyBox(false, "点一下，再按新的组合键", "换好了") { Take = Change };
+        Children.Add(Field("快捷键", Hot));
+        Quicks = new QuickView(s);
+        Children.Add(Quicks);
         web = Look.Switch("联网搜索", true);
         web.Margin = new Thickness(0, 0, 26, 0);
         only = Look.Switch("带上整个屏幕", false);
@@ -141,7 +137,8 @@ class SetView : StackPanel {
     public void Fill() {
         filling = true;
         Shops.Start();
-        hot.Text = KeyName(set.Mod, set.Vk);
+        Hot.Show(set.Mod, set.Vk);
+        Quicks.Start();
         web.IsChecked = set.Search;
         only.IsChecked = set.Whole;
         show.IsChecked = set.ShowThought;
@@ -173,18 +170,18 @@ class SetView : StackPanel {
     public Button SpaceButton { get { return pickSpace; } }
     public CheckBox ShowBox { get { return show; } }
     public RadioButton[] Coin { get { return coin; } }
-    public void Pressed(Key k, ModifierKeys mod) {
-        if (
-            k == Key.LeftCtrl || k == Key.RightCtrl || k == Key.LeftAlt || k == Key.RightAlt || k == Key.LeftShift || k == Key.RightShift
-            || k == Key.LWin || k == Key.RWin || k == Key.ImeProcessed || k == Key.None)
-            return;
-        int m = (int)(mod & (ModifierKeys.Alt | ModifierKeys.Control | ModifierKeys.Shift)), v = KeyInterop.VirtualKeyFromKey(k);
-        bool f = k >= Key.F1 && k <= Key.F24;
-        if (!f && (m & 3) == 0) { keySay.Text = "要带上 Ctrl 或 Alt，或者用 F1–F12"; return; }
-        if (!Hotkey(m, v)) { keySay.Text = KeyName(m, v) + " 被别的软件占用了，换一个"; return; }
-        set.Mod = m; set.Vk = v; set.Save(); hot.Text = KeyName(m, v); keySay.Text = "换好了";
+    /// 换提问的快捷键。不行就说为什么
+    string Change(int m, int v) {
+        var q = set.Quicks.FirstOrDefault(x => x.Has(m, v));
+        if (q != null) return "“" + q.Name + "”在用，换一个";
+        if (!Hotkey(m, v)) return "被别的软件占用了，换一个";
+        set.Mod = m;
+        set.Vk = v;
+        set.Save();
+        return "";
     }
-    public string KeySaid { get { return keySay.Text; } }
+    /// 哪个框正等着按组合键；没有就是 null
+    public KeyBox Listening { get { return new[] { Hot, Quicks.Key }.FirstOrDefault(k => k != null && k.Listening()); } }
     public static string KeyName(int mod, int vk) {
         string k = KeyInterop.KeyFromVirtualKey(vk).ToString(); if (Regex.IsMatch(k, @"^D\d$")) k = k.Substring(1);
         return ((mod & 2) != 0 ? "Ctrl + " : "") + ((mod & 1) != 0 ? "Alt + " : "") + ((mod & 4) != 0 ? "Shift + " : "") + k;

@@ -15,6 +15,7 @@ class Cell {
     public string Text = "", Look = ""; // Look：该怎么显示，比如 0%、yyyy-mm-dd。空的就是平常样子
     static readonly Regex number = new Regex(@"^-?(0|[1-9]\d{0,14})(\.\d{1,12})?([eE][+-]\d{1,3})?$"), comma = new Regex(@"^-?[1-9]\d{0,2}(,\d{3})+(\.\d{1,8})?$"), percent = new Regex(@"^-?\d{1,12}(\.\d{1,8})?%$"),
         signed = new Regex(@"^\+(\d{1,6}|\d+\.\d+|\d+(\.\d+)?%|\d{1,3}(,\d{3})+(\.\d+)?)$"), tail = new Regex(@"^-?\d+\.\d*0$"), // 带加号的数；末尾有 0 的小数
+        dash = new Regex(@"(?<=^|[eE])[−–－](?=\d)"), // 论文和网页里的负号，和键盘上的 - 不是同一个字
         date = new Regex(@"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$"), risky = new Regex(@"(?i)\b(webservice|call|register(\.id)?|exec|hyperlink)\s*\(|^=[^""(]*\|"); // 公式里会连网、会跑程序的
     static readonly CultureInfo plain = CultureInfo.InvariantCulture;
     static string Number(double d) { return d.ToString("R", plain); }
@@ -42,7 +43,7 @@ class Cell {
             return new Cell { Is = Sort.Formula, Text = t.Substring(1) };
         }
         bool plus = signed.IsMatch(t);
-        string n = plus ? t.Substring(1) : t;
+        string n = plus ? t.Substring(1) : dash.Replace(t, "-");
         if (number.IsMatch(n) && n.Count(char.IsDigit) <= 17 && double.TryParse(n, NumberStyles.Float, plain, out d)) return new Cell { Is = Sort.Number, Text = Number(d), Look = plus || tail.IsMatch(n) ? Shape(n, plus, "0") : "" };
         if (comma.IsMatch(n) && double.TryParse(n.Replace(",", ""), NumberStyles.Float, plain, out d)) return new Cell { Is = Sort.Number, Text = Number(d), Look = Shape(n, plus, "#,##0") };
         if (percent.IsMatch(n)) return new Cell { Is = Sort.Number, Text = Number((double)(decimal.Parse(n.TrimEnd('%'), plain) / 100)), Look = Shape(n, plus, "0", "%") };
@@ -256,9 +257,11 @@ class Xlsx {
         if (c != null) {
             var f = c.Element(S + "f");
             string look = Look(c), was = (string)c.Attribute("t"), old = Value(c);
+            bool count = v.Is == Cell.Sort.Number && f == null && (was == "s" || was == "inlineStr") && Cell.Of(old).Is == Cell.Sort.Number; // 原来就把数字当文字存，比如编号
+            bool slip = count && look != "@" && "+−–－".IndexOf(old.Trim()[0]) >= 0; // 带正负号的不会是编号，是以前没认出来
             bool same = v.Is == Cell.Sort.Number && v.Look.Length == 0 && (was ?? "n") == "n" && Cell.Of(old).Text == v.Text; // 27.40 的格子里写 27.4
-            if (f == null && (old == say || same) || f != null && v.Is == Cell.Sort.Formula && f.Value == v.Text) return false;
-            if (v.Is == Cell.Sort.Number && f == null && (look == "@" || (was == "s" || was == "inlineStr") && !old.StartsWith("+") && Cell.Of(old).Is == Cell.Sort.Number)) v = new Cell { Is = Cell.Sort.Text, Text = say }; // 原来就把数字当文字存，比如编号
+            if (f == null && (old == say && !slip || same) || f != null && v.Is == Cell.Sort.Formula && f.Value == v.Text) return false;
+            if (v.Is == Cell.Sort.Number && f == null && (look == "@" || count && !slip)) v = new Cell { Is = Cell.Sort.Text, Text = say };
             Spell(t, c);
         } else c = Make(t, row, col);
         if (head != null) Rename(t, head, v.Text);

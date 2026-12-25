@@ -35,6 +35,9 @@ class AskView : Grid {
     readonly TextBlock tip, keys;
     public readonly Pick Pick;
     readonly StackPanel chips = new StackPanel { Orientation = Orientation.Horizontal };
+    readonly WrapPanel own = new WrapPanel { Margin = new Thickness(0, 10, 0, -6) }; // 用户自己加的按钮
+    readonly Settings set;
+    Quick quick;                     // 按了哪个按钮的快捷键：框完就发它的话。null 就是平常提问
     readonly TranslateTransform shift = new TranslateTransform();
     readonly DispatcherTimer turn = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
     readonly Client with;
@@ -62,8 +65,10 @@ class AskView : Grid {
     public bool Sees { get { return Seen != null || field.Pics.Count > 0 || field.Docs.Count > 0; } }
 
     /// scale：一个界面单位等于几个屏幕像素；rest：接着问时，已经写了一半的
-    public AskView(GdiBitmap shot, double scale, Settings set, Client with = null, Draft rest = null) {
+    public AskView(GdiBitmap shot, double scale, Settings set, Client with = null, Draft rest = null, Quick quick = null) {
         Shot = shot;
+        this.set = set;
+        this.quick = quick;
         this.scale = scale;
         this.with = with ?? new Client(set);
         Pick = new Pick(set, 210) { Margin = new Thickness(0, 0, 8, 0) };
@@ -87,7 +92,7 @@ class AskView : Grid {
         keys = Look.Hint(VerticalAlignment.Bottom, new Thickness(0, 0, 0, 16));
         foreach (var e in new UIElement[] { pic, dim, edge, ink, tip, keys }) Children.Add(e);
 
-        All = Look.Switch("整个屏幕", set.Whole);
+        All = Look.Switch("整个屏幕", set.Whole && quick == null); // 从快捷键来的，是要框一块
         Web = Look.Switch("联网搜索", false);
         web = rest.Search ?? set.Search;
         Switches();
@@ -152,19 +157,37 @@ class AskView : Grid {
         var top = new DockPanel();
         foreach (var e in new UIElement[] { cross, field }) top.Children.Add(e);
 
-        foreach (string c in new[] { Draft.Explain, "翻译", "总结", "怎么解决" }) {
-            string word = c == "翻译" ? Draft.Translate : c;
-            var b = Look.Button("Chip", c, () => Go(word));
-            b.FontSize = 13;
-            b.Margin = new Thickness(0, 0, 8, 0);
-            chips.Children.Add(b);
-        }
+        Fill();
         var bottom = Look.Ends(chips, Look.Row(All, Web, Pick, Look.Button("Round", Look.Icon(Look.Up, 15), () => Go(null))));
         bottom.Margin = new Thickness(0, 12, 0, 0);
         var body = new StackPanel { Margin = new Thickness(18, 14, 16, 14) };
         body.Children.Add(top);
+        body.Children.Add(own);
         body.Children.Add(bottom);
         return body;
+    }
+    /// 常用的话：现成的四个在开关左边，用户自己加的单独一排。名字一样的，用户的顶掉现成的
+    void Fill() {
+        chips.Children.Clear();
+        own.Children.Clear();
+        foreach (var r in Quick.Ready) chips.Children.Add(Chip(set.Quicks.FirstOrDefault(q => q.Name == r.Name) ?? r, 0));
+        foreach (var q in set.Quicks.Where(q => Quick.Ready.All(r => r.Name != q.Name))) own.Children.Add(Chip(q, 6));
+    }
+    UIElement Chip(Quick q, double under) {
+        var b = Look.Button("Chip", q.Name, () => Go(q.Say));
+        b.FontSize = 13;
+        b.Margin = new Thickness(0, 0, 8, under);
+        if (set.Quicks.Contains(q)) b.ToolTip = q.Say + (q.Vk == 0 ? "" : "\n快捷键 " + q.Key + "，按了框完就发");
+        return b;
+    }
+    /// 在设置里加了、改了按钮
+    public void Renew() { Fill(); Refresh(); }
+    /// 已经在这个画面里，又按了一个按钮的快捷键：框好了就直接发，没框就等框完再发
+    public void Use(Quick q) {
+        if (Sees) { Go(q.Say); return; }
+        quick = q;
+        Refresh();
+        Input.Focus();
     }
     void Mouses() {
         // 输入框挡住要看的地方时，按着它的空白处可以挪开
@@ -182,7 +205,7 @@ class AskView : Grid {
             var p = e.GetPosition(this);
             if (ink.Drawing || corner != null) Drag(p); else Cursor = Whole || Inside(Pixel(p)) ? Cursors.Pen : Cursors.Cross;
         };
-        MouseLeftButtonUp += (o, e) => { ReleaseMouseCapture(); Up(); };
+        MouseLeftButtonUp += (o, e) => Release();
         LostMouseCapture += delegate { Up(); };
     }
 
@@ -215,6 +238,13 @@ class AskView : Grid {
         Refresh();
         Input.Focus();
     }
+    /// 松开了鼠标。从快捷键来的，框好就发。拖到一半被别的窗口打断的，不走这里，不会自己发出去
+    public void Release() {
+        bool framing = corner != null;
+        ReleaseMouseCapture();
+        Up();
+        if (framing && quick != null && !Marks.Small(trial)) Go(null);
+    }
     /// 输入框正好压在框上时，挪到上面去。用户自己挪过就不动了
     void Clear() {
         if (moved) return;
@@ -234,11 +264,11 @@ class AskView : Grid {
     }
 
     // ---- 显示 ----
-    /// 换小提示。情况变了就从最要紧的那句说起，不然轮到下一句
+    /// 换小提示。情况变了、从快捷键来的，就从最要紧的那句说起，不然轮到下一句
     public void Tip(bool next) {
-        string m = Strokes.Count > 0 ? "圈" : Whole ? "全" : Box != null ? "框" : field.Docs.Count > 0 ? "文件" : field.Pics.Count > 0 ? "贴" : "空";
-        if (m != mood) { at = mood == null ? Tips.Start++ : 0; mood = m; } else if (next) at++;
-        var l = Tips.For(Box != null, Whole, Strokes.Count > 0, Web.IsEnabled ? Web.IsChecked : null, Pick.Tunes, field.Pics.Count > 0, field.Docs.Count > 0);
+        string m = Strokes.Count > 0 ? "圈" : Whole ? "全" : Box != null ? "框" : field.Docs.Count > 0 ? "文件" : field.Pics.Count > 0 ? "贴" : quick != null ? "快" + quick.Name : "空";
+        if (m != mood) { at = mood == null && quick == null ? Tips.Start++ : 0; mood = m; } else if (next) at++;
+        var l = quick != null && !Sees ? Tips.Quick(quick.Name) : Tips.For(Box != null, Whole, Strokes.Count > 0, Web.IsEnabled ? Web.IsChecked : null, Pick.Tunes, field.Pics.Count > 0, field.Docs.Count > 0);
         field.Ghost.Text = l[at % l.Count];
         if (next) field.Ghost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(350)));
     }
@@ -262,11 +292,13 @@ class AskView : Grid {
         Paint(Box);
         field.Show(Seen);
         chips.Visibility = Sees ? Visibility.Visible : Visibility.Hidden;
+        own.Visibility = Sees && own.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Tip(false);
         tip.Text = blank ? "画面是一片纯色，可能没截到。游戏请改成“无边框窗口”再试"
             : Whole ? "按住鼠标直接圈出重点；不圈也行"
             : Box == null && field.Docs.Count > 0 ? "文件收好了；也可以按住鼠标，在屏幕上再框一块一起问"
             : Box == null && field.Pics.Count > 0 ? "贴的图点开能圈重点；也可以按住鼠标，在屏幕上再框一块"
+            : Box == null && quick != null ? "“" + quick.Name + "”：按住鼠标拖一个框，松手就发"
             : Box == null ? "按住鼠标拖一个框，选出想问的地方；不框就是单纯提问"
             : "在框里按住鼠标，圈出重点；在框外重新拖，就换个地方";
         string undo = Strokes.Count > 0 ? "　　Ctrl+Z 撤销一笔" : Box != null ? "　　Ctrl+Z 取消框选" : "　　Ctrl+V 贴图";
@@ -291,9 +323,10 @@ class AskView : Grid {
         else if (undo && (inkLast || Input.Text.Length == 0)) e.Handled = Undo();
     }
     public void Quit() { if (Cancel != null) Cancel(); }
-    /// word：点了哪个常用问题。已经打了字的话，一起带上
+    /// word：点了哪个按钮，发它的话；从快捷键来的，不点也是发它的。已经打了字的话，一起带上
     public void Go(string word) {
         string s = field.Text;
+        if (word == null && quick != null) word = quick.Say;
         if (word != null) s = s.Length == 0 ? word : word + "：" + s;
         if (s.Length == 0 && Sees) s = Draft.Blank(Seen != null || field.Pics.Count > 0);
         if (s.Length == 0) { Input.Focus(); return; }
