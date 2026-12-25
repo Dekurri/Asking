@@ -83,33 +83,36 @@ abstract class Menu : Grid {
         return b;
     }
     /// 思考程度：一排小按钮，下面一句说明。levels：给程序的名字和给人看的名字
-    protected UIElement Levels(IList<Choice> levels, string now, Action<string> pick, string about) {
+    protected UIElement Levels(IList<Choice> levels, string now, Action<string> pick, string about) { return Chips("思考程度", levels, now, pick, about, Mind.Say); }
+    /// 一排小按钮，选一个。tip：鼠标停在上面时说什么
+    protected UIElement Chips(string title, IList<Choice> choices, string now, Action<string> pick, string about, Func<string, string> tip) {
         var all = new StackPanel { Margin = new Thickness(9, 3, 9, 4) };
-        all.Children.Add(Look.Text("思考程度", 12.5, Look.Mute));
+        all.Children.Add(Look.Text(title, 12.5, Look.Mute));
         var row = new WrapPanel { Margin = new Thickness(0, 6, -8, 0) };
-        foreach (var x in levels) {
-            string level = x.Id;
-            var b = Look.Button(x.Id == now ? "Dark" : "Chip", x.Name, () => { Open = false; pick(level); });
+        foreach (var x in choices) {
+            string id = x.Id;
+            var b = Look.Button(id == now ? "Dark" : "Chip", x.Name, () => { Open = false; pick(id); });
             b.Padding = new Thickness(7, 2, 7, 3);
             b.FontSize = 12.5;
-            b.ToolTip = Mind.Say(x.Id);
+            b.ToolTip = tip(id);
             b.Focusable = false;
             b.Margin = new Thickness(0, 0, 4, 5);
             row.Children.Add(b);
         }
-        if (levels.Count > 0) all.Children.Add(row);
+        if (choices.Count > 0) all.Children.Add(row);
         var say = Look.Text(about, 12.5, Look.Mute);
-        say.Margin = new Thickness(0, levels.Count == 0 ? 4 : 1, 0, 0);
+        say.Margin = new Thickness(0, choices.Count == 0 ? 4 : 1, 0, 0);
         all.Children.Add(say);
         return all;
     }
 }
 
-/// 提问用哪个模型，按供应商列出来
+/// 提问用哪个模型，按供应商列出来；底下还能选要动手时交给谁
 class Pick : Menu {
     readonly Settings set;
     public event Action<Shop, string> Use;
     public event Action<string> Think; // 选了哪一档思考
+    public event Action<Agent> Hire;   // 要动手时交给谁
     public event Action Manage;
 
     public Pick(Settings s, double most) : base(most) { set = s; Refresh(); }
@@ -142,6 +145,12 @@ class Pick : Menu {
                 levels.Select(l => new Choice { Id = l, Name = l }).ToList(), set.Now.Level(set.Now.Model), l => { if (Think != null) Think(l); },
                 levels.Count == 0 ? "这家由服务商决定，这里调不了。"
                     : "越高越准，也越慢越贵。" + (levels[0] == "minimal" ? "minimal 接近关掉。" : levels[0] != "off" ? "这个模型关不掉。" : "")));
+            foot.Children.Add(Split());
+        }
+        var here = Agent.Found;
+        if (here.Count > 1) {
+            foot.Children.Add(Chips("要动手时交给", here.Select(a => new Choice { Id = a.Id, Name = a.Name }).ToList(), Agent.Now(set.Aide).Id,
+                id => { if (Hire != null) Hire(Agent.Of(id)); }, "只管动手做事，提问还是用上面选的模型。", id => null));
             foot.Children.Add(Split());
         }
         foot.Children.Add(Row(Look.Text("管理供应商", 13, Look.Mute), () => { if (Manage != null) Manage(); }));

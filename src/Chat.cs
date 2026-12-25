@@ -16,7 +16,7 @@ class Talk {
     public CancellationTokenSource Job; // 正在回答；null 就是没有
     public volatile string Doing = "";  // 正在做什么，写给用户看
     public Hand Hand;                   // 助手；没交给过就是 null
-    public Rule Rule;                   // 权限等级，只管这次对话
+    public Rule Rule;                   // 权限等级
     public bool Failed;                 // 最后一次忙完时出了错
     readonly Stopwatch since = new Stopwatch();
     public Talk(Record r, bool search) { Kept = r; Turns = r.Talk(); Search = search; }
@@ -70,7 +70,7 @@ class Chat {
     Talk now;                                    // 窗口里的这次；null 就是还没有
     public event Action<Talk> Ended;             // 有一个答完了、停下了或者出错了
     public event Action<Talk> Need;              // 助手有一步要用户点头
-    public Func<bool> Helps = () => Agy.Here;    // 有没有助手可以交
+    public Func<bool> Helps = () => Agent.Any;   // 有没有助手可以交
 
     public Chat(Settings s, Client c, AnswerView a, Story figure) {
         set = s;
@@ -82,6 +82,7 @@ class Chat {
         answer.Retry += Again;
         answer.Helps = () => Helps();
         answer.Hand += d => { if (now != null && !Busy) { Next(d, "交给助手：" + d.Text); Plan(d.Text, false); } };
+        Past.Using = id => now != null && now.Kept.Id == id || live.Any(t => t.Kept.Id == id);
         var o = answer.Orders;
         o.Start = Do;
         o.More = More;
@@ -89,7 +90,7 @@ class Chat {
         o.Drop = () => { if (now.Open) Leave(now); };
         o.Just = Just;
         o.Nod = y => { if (now.Hand != null) now.Hand.Nod(y); };
-        o.Rule = r => { now.Rule = r; Change(e => e.Rule = r); };
+        o.Rule = r => { now.Rule = r; set.Aide.Listed = r == Rule.Listed; set.Save(); Change(e => e.Rule = r); };
         o.Fork = j => Change(e => e.Fork(j));
         o.Move = Move;
         o.Usual = () => Gate.Room(set.Aide.Space) ? set.Aide.Space : "";
@@ -121,7 +122,7 @@ class Chat {
     public void Put(Draft d, bool more) {
         if (!more || now == null) {
             Part();
-            now = new Talk(new Record { Id = Past.Name() }, set.Search);
+            now = new Talk(new Record { Id = Past.Name() }, set.Search) { Rule = set.Aide.Rule };
             answer.Reset();
         } else if (now.Open) Leave(now); // 没理清单，直接说了别的
         now.Search = d.Search ?? now.Search;
@@ -228,7 +229,7 @@ class Chat {
     async void Plan(Talk talk, string task, bool typed) {
         var t = talk.Last;
         string kept = talk.Kept.Space.Length > 0 ? talk.Kept.Space : set.Aide.Space, space = Gate.Room(kept) ? kept : "";
-        var e = t.Errand = new Errand { Task = task, Typed = typed, Folder = space, Rule = talk.Rule, Given = t.Docs.Select(d => d.At).ToList(), Tip = space != kept ? "原来的工作区 " + kept + " 不见了" : "" };
+        var e = t.Errand = new Errand { Task = task, Typed = typed, Folder = space, Rule = talk.Rule, By = Agent.Now(set.Aide).Id, Given = t.Docs.Select(d => d.At).ToList(), Tip = space != kept ? "原来的工作区 " + kept + " 不见了" : "" };
         t.Tell("");
         if (talk == now) answer.Refresh();
         if (e.Homeless) { // 先等用户选，选好了接着列
@@ -260,6 +261,15 @@ class Chat {
     void MakeHand(Talk talk) {
         talk.Hand = new Hand(set, talk.Kept.Link);
         talk.Hand.Need = () => { if (Need != null) Need(talk); };
+        talk.Hand.See = See;
+    }
+    /// 助手自己看不了图：让提问的模型把图里的内容写成文字
+    async Task<string> See(List<string> pictures, CancellationToken stop) {
+        var t = new Turn { Question = "把这几张图里的内容完整写下来：文字和数字照原文抄，表格写成表格，不是文字的说清楚画了什么、在哪。一张一段，不要总结，不要评论。", Just = true, Pictures = pictures, Shop = set.Now };
+        t.By = t.Shop.Model;
+        t.Level = t.Shop.Level(t.By);
+        await Task.Run(() => client.Ask(new List<Turn> { t }, false, s => { }, stop));
+        return t.Answer;
     }
     /// 勾好了，动手
     void Do() {
@@ -342,6 +352,15 @@ class Chat {
         await talk.Hand.Change(model, level);
         if (talk == now) answer.Refresh();
     }
+    /// 窗口里正摆着清单：换成这个助手来做
+    public async void Swap(Agent to) {
+        var talk = now;
+        if (talk == null || !talk.Open || talk.Hand == null || Agent.Of(talk.Last.Errand.By) == to) return;
+        var done = talk.Hand.Swap(to);
+        answer.Refresh();
+        await done;
+        if (talk == now) answer.Refresh();
+    }
     /// 窗口要换成别的对话了：这次的助手没事做，就让它走
     void Part() { if (now != null && !live.Contains(now) && now.Hand != null) now.Hand.Close(false); }
 
@@ -375,7 +394,7 @@ class Chat {
     public void Reopen(Record r) {
         if (now != null && now.Kept.Id == r.Id) return;
         Part();
-        now = live.FirstOrDefault(t => t.Kept.Id == r.Id) ?? new Talk(r, set.Search);
+        now = live.FirstOrDefault(t => t.Kept.Id == r.Id) ?? new Talk(r, set.Search) { Rule = set.Aide.Rule };
         answer.Load(now.Turns, Busy);
         if (Busy) { Paint(); paint.Start(); } else { paint.Stop(); figure.End(null); }
     }

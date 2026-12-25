@@ -67,7 +67,8 @@ class Settings {
             if (!s.Think && p.Who == "deepseek") foreach (string m in p.Models) p.Choose(m, "off"); // 以前关掉了深度思考的，接着关
         }
         s.Think = true;
-        if (s.Aide.Levels.ContainsValue(null) || s.Aide.Model == null || s.Aide.Space == null) throw new FormatException();
+        if (s.Aide.Levels.ContainsValue(null) || s.Aide.Models.ContainsValue(null) || s.Aide.Model == null || s.Aide.Space == null || s.Aide.Who == null) throw new FormatException();
+        if (s.Aide.Model.Length > 0) { if (!s.Aide.Models.ContainsKey(Agent.Agy.Id)) s.Aide.Models[Agent.Agy.Id] = s.Aide.Model; s.Aide.Model = ""; }
         if (!Gate.Fits(s.Aide.Space)) s.Aide.Space = "";
         if (s.Quicks.Any(q => q == null || q.Name == null || q.Say == null)) throw new FormatException();
         // 自己动手改的，可能写过头
@@ -121,8 +122,12 @@ class Settings {
 /// 交给助手时用的
 class Aide {
     public string Space = "";                                                     // 默认的工作区。空的就是还没选，不替用户定
-    public string Model = "";                                                     // 助手用哪个模型；空的就是用它自己定的
+    public bool Listed;                                                           // 只做勾上的；平时在工作区里放手做
+    public string Who = "";                                                       // 上次选了哪个助手
+    public string Model = "";                                                     // 2.2.0 以前只有 agy，它用哪个模型记在这里
+    public Dictionary<string, string> Models = new Dictionary<string, string>();  // 每个助手用哪个模型；没有的就用它自己定的
     public Dictionary<string, string> Levels = new Dictionary<string, string>();  // 每个模型想多深
+    [ScriptIgnore] public Rule Rule { get { return Listed ? Rule.Listed : Rule.Folder; } }
 }
 
 /// 记下来的一个模型的事

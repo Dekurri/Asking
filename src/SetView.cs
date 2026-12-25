@@ -18,12 +18,14 @@ class SetView : StackPanel {
     readonly RadioButton[] size = new RadioButton[3], coin = new RadioButton[2];
     readonly CheckBox web, only, show, pet, walk, boot;
     readonly TextBlock bootSay, space = Look.Text("", 13.5, Look.Ink);
-    readonly Grid spaceRow;
+    readonly Grid spaceRow, whoRow;
+    readonly RadioButton[] who;
     readonly Button pickSpace;
     bool filling;
     public Func<int, int, bool> Hotkey = (m, v) => true;
     public Func<string, string> Browse = f => null; // 让用户挑一个文件夹，null 就是没挑
     public event Action Close, Quit, Pet;
+    public event Action<Agent> Hire; // 要动手时交给谁
 
     public static Grid Field(string name, UIElement e) {
         var g = new Grid { Margin = new Thickness(0, 0, 0, 11), MinHeight = 34 };
@@ -82,6 +84,10 @@ class SetView : StackPanel {
         web.Click += delegate { set.Search = web.IsChecked == true; set.Save(); };
         only.Click += delegate { set.Whole = only.IsChecked == true; set.Save(); };
         Children.Add(Field("默认打开", Look.Row(web, only)));
+        who = Agent.All.Select(a => Pick("who", a.Name, () => { if (!filling && Hire != null) Hire(a); })).ToArray();
+        whoRow = Field("默认助手", Look.Row(who));
+        whoRow.ToolTip = "想让它动手时，交给谁。提问不受影响。每次的清单下面也能换。";
+        Children.Add(whoRow);
         space.TextWrapping = TextWrapping.NoWrap;
         space.TextTrimming = TextTrimming.CharacterEllipsis;
         space.MaxWidth = 250;
@@ -148,14 +154,27 @@ class SetView : StackPanel {
         boot.IsChecked = Boot.On;
         bootSay.Text = BootSays;
         Where();
+        Hired();
         size[Math.Max(0, Math.Min(2, set.Size))].IsChecked = true;
         coin[set.Coin == "USD" ? 1 : 0].IsChecked = true;
         filling = false;
     }
+    /// 换了默认的助手。装了两家以上才有得选
+    public void Hired() {
+        bool was = filling;
+        filling = true;
+        var now = Agent.Now(set.Aide);
+        whoRow.Visibility = Agent.Found.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        for (int i = 0; i < who.Length; i++) {
+            who[i].Visibility = Agent.All[i].Here ? Visibility.Visible : Visibility.Collapsed;
+            who[i].IsChecked = Agent.All[i] == now;
+        }
+        filling = was;
+    }
     /// 助手默认的工作区。没装助手就用不上，不显示
     void Where() {
         string now = set.Aide.Space;
-        spaceRow.Visibility = Agy.Here ? Visibility.Visible : Visibility.Collapsed;
+        spaceRow.Visibility = Agent.Any ? Visibility.Visible : Visibility.Collapsed;
         space.Text = now.Length > 0 ? FolderMenu.Nice(now) : "还没选，第一次让助手做事时会问你";
         space.Foreground = now.Length > 0 ? Look.Ink : Look.Mute;
         space.FontSize = now.Length > 0 ? 13.5 : 12.5;
@@ -168,6 +187,9 @@ class SetView : StackPanel {
     // 自测用
     public string Space { get { return spaceRow.Visibility == Visibility.Visible ? space.Text + "/" + pickSpace.Content : ""; } }
     public Button SpaceButton { get { return pickSpace; } }
+    /// 能选的默认助手，选着的带个勾；不显示就是空的
+    public string Who { get { return whoRow.Visibility != Visibility.Visible ? "" : string.Join("|", who.Where(r => r.Visibility == Visibility.Visible).Select(r => r.Content + (r.IsChecked == true ? "✓" : ""))); } }
+    public RadioButton[] WhoBox { get { return who; } }
     public CheckBox ShowBox { get { return show; } }
     public RadioButton[] Coin { get { return coin; } }
     /// 换提问的快捷键。不行就说为什么

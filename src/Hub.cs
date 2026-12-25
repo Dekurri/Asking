@@ -75,7 +75,9 @@ class Hub {
         answer.Orders.Near = p => Launch("explorer.exe", "/select,\"" + p + "\"");
         answer.Orders.Browse = f => Folder(f, answerWin);
         answer.Orders.Calls = () => set.Pet;
+        answer.Orders.Swap = a => { Hire(a); chat.Swap(a); };
         desk.Browse = f => Folder(f, deskWin);
+        desk.Hire += Hire;
         answer.IsVisibleChanged += delegate {
             if (!answer.IsVisible) return;
             unseen = false;
@@ -85,6 +87,7 @@ class Hub {
         answer.More += More;
         answer.Pick.Use += Use;
         answer.Pick.Think += Think;
+        answer.Pick.Hire += a => answer.Orders.Swap(a); // 清单正摆在眼前，就连它一起换
         answer.Pick.Manage += OpenDesk;
         answer.Swap += p => { Use(p, p.Model); chat.Again(); };
         answer.Big += p => Enlarge(p, answerWin, () => { answer.Field.Redraw(); answer.Input.Focus(); });
@@ -265,6 +268,8 @@ class Hub {
     public void Use(Shop p, string model) { set.Use(p, model); set.Save(); Named(); }
     /// 正在用的模型想多深
     public void Think(string level) { set.Now.Choose(set.Now.Model, level); set.Save(); Named(); }
+    /// 以后要动手时交给谁。设置里、模型菜单里、清单下面，选的是同一个
+    public void Hire(Agent a) { set.Aide.Who = a.Id; set.Save(); desk.Hired(); }
     void Named() {
         answer.Pick.Refresh();
         if (view != null) view.Switch();
@@ -301,6 +306,7 @@ class Hub {
     }
     public void ShowPast() {
         if (answerWin == null) Place(Forms.Screen.FromPoint(Forms.Cursor.Position).Bounds, System.Drawing.Rectangle.Empty);
+        past.Tell("");
         past.Fill(null, chat.Any);
         Raise(true);
         List();
@@ -314,6 +320,7 @@ class Hub {
         if (word != null && (r == null || word.Of.Kept.Id == r.Id)) Hush();
         bool mine = chat.Forget(r), ok = Past.Delete(r);
         if (r == null || mine || !ok) ShowPast();
+        past.Tell(ok ? "" : "没删干净：可能有备份正被别的软件打开着，关掉它再删一次。");
     }
 
     // ---- 提问 ----
@@ -366,6 +373,7 @@ class Hub {
         mine.Big += p => Enlarge(p, win, mine.Redraw);
         mine.Pick.Use += Use;
         mine.Pick.Think += Think;
+        mine.Pick.Hire += Hire;
         mine.Pick.Manage += OpenDesk;
         // Alt+F4 和 Esc 一样
         win.Closing += (o, e) => { if (ask == win) { e.Cancel = true; win.Dispatcher.BeginInvoke(new Action(mine.Quit)); } };

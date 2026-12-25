@@ -141,7 +141,10 @@ class Errand {
         Ran = new List<string>(),                      // 用户点了头、运行过的命令
         Stuck = new List<string>(),                    // 撤回时退不回去的
         Unread = new List<string>(),                   // 要看、可是没读到或没读全的，带着为什么
-        Barred = new List<string>();                   // Stopped 里面，哪个等级都不会放行的
+        Barred = new List<string>(),                   // Stopped 里面，哪个等级都不会放行的
+        Also = new List<string>();                     // 清单外，它在工作区里删了什么、挪了什么
+    public string By = "";                             // 交给了哪个助手。以前没记，就是 agy
+    [ScriptIgnore] public string Name { get { return Agent.Of(By).Name; } }
     public List<Wish> Wishes = new List<Wish>(),       // 它想做、清单上没写的，用户点一下就能接着做
         Granted = new List<Wish>();                    // 用户后来点了让它做的
     public string Said = "", Kept = "", Error = "";    // Said：它最后说的话；Kept：备份在哪；Error：没做完的原因
@@ -329,6 +332,7 @@ class Errand {
         if (Left.Count > 0) o.Append("\n用户没勾，没有做：" + Names(Left));
         if (Ran.Count > 0) o.Append("\n运行过的命令：" + string.Join("；", Ran));
         if (Extra.Count > 0) o.Append("\n清单外、允许了的：" + string.Join("、", Extra));
+        if (Also.Count > 0) o.Append("\n清单外，在工作区里还做了：" + string.Join("；", Also));
         if (Stopped.Count > 0) o.Append("\n没让它做的：" + string.Join("；", Stopped));
         if (Wishes.Count > 0) o.Append("\n清单上没写、先拦下的：" + string.Join("；", Wishes.Select(w => Plain[w.Kind] + w.What + (w.To.Length > 0 ? " → " + w.To : ""))));
         if (Unread.Count > 0) o.Append("\n没读到或没读全的：" + Job.Few(Unread, 30));
@@ -342,8 +346,8 @@ class Errand {
     public static string Names(IEnumerable<Job> jobs) { return string.Join("、", jobs.Select(j => j.Title)); }
 }
 
-/// 一个能选的：Id 是给助手的，Name 是给人看的
-class Choice { public string Id = "", Name = ""; }
+/// 一个能选的：Id 是给助手的，Name 是给人看的；Route：走哪条路（账号、Key），没分的是空的
+class Choice { public string Id = "", Name = "", Route = ""; }
 /// 助手现在用哪个模型、想多深，还能换成什么
 class Choices {
     public List<Choice> Models = new List<Choice>(), Levels = new List<Choice>();

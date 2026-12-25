@@ -10,7 +10,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-/// 做过的一步，好退回去。Kind：new 新建了 At；change 改了 At，原来的在 Was；move 从 Was 挪到了 At；drop 删了 At，它在回收站里是 Was；folder 建了文件夹 At
+/// 做过的一步，好退回去。Kind：new 新建了 At；change 改了 At，原来的在 Was；move 从 Was 挪到了 At；drop 删了 At，它在回收站里是 Was；folder 建了文件夹 At；gone 助手删了 At，备份在 Was；room 助手删了文件夹 At
 class Trace {
     public string Kind = "", At = "", Was = "", Mark = ""; // Mark：做完时的样子。后来变了，就是用户又动过
     public Trace() { }
@@ -251,6 +251,13 @@ static class Undo {
                 if (say.Length > 0) throw new UserError(say);
                 break;
             case "drop": Bin.Back(t.Was, t.At); break;
+            case "gone":
+                if (Gate.There(t.At)) throw new UserError("原来的位置又有了" + name + "，没有盖掉它");
+                if (!File.Exists(t.Was)) throw new UserError(name + "的备份不见了");
+                Directory.CreateDirectory(Path.GetDirectoryName(t.At));
+                File.Copy(t.Was, t.At);
+                break;
+            case "room": Directory.CreateDirectory(t.At); break;
             case "folder": if (Directory.Exists(t.At) && !Directory.EnumerateFileSystemEntries(t.At).Any()) Directory.Delete(t.At); break;
         }
     }

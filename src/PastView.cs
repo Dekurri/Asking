@@ -13,7 +13,7 @@ using System.Windows.Media;
 class PastView : Grid {
     readonly StackPanel list = new StackPanel { Margin = new Thickness(10, 8, 6, 8) };
     readonly ScrollViewer scroll = Look.Scroll();
-    readonly TextBlock none;
+    readonly TextBlock none, foot = Look.Text("", 12.5, Look.Mute);
     readonly Button back, clear;
     public event Action Back, Close; public event Action<Record> Open, Gone; // Gone：删一条；null 是全部
     public PastView() {
@@ -27,15 +27,21 @@ class PastView : Grid {
         back.FontSize = 13;
         clear = Look.Sure("全部清空", "真的全部清空？", () => { if (Gone != null) Gone(null); });
         clear.FontSize = 13;
+        clear.ToolTip = "历史和 Asking 留的备份都彻底删掉";
         back.Margin = new Thickness(-6, 0, 8, 0);
         Children.Add(Look.At(Look.Head(Look.Row(back, Look.Text("历史", 13, Look.Mute)), Look.Row(clear, cross)), 0, 0));
         scroll.Content = list;
         Children.Add(Look.At(scroll, 1, 0));
         none = Look.Text("", 14, Look.Mute); none.HorizontalAlignment = HorizontalAlignment.Center; Children.Add(Look.At(none, 1, 0));
-        var foot = Look.Text("加密存在这台电脑上，最多留最近 " + Past.Most + " 次。", 12.5, Look.Mute);
         foot.Margin = new Thickness(20, 8, 20, 14);
         Children.Add(Look.At(foot, 2, 0));
+        Tell("");
         Fill(null, false);
+    }
+    /// 底下那句。平时说清楚存在哪、删了会怎样；bad：没删成时说为什么
+    public void Tell(string bad) {
+        foot.Text = bad.Length > 0 ? bad : "加密存在这台电脑上，最多留最近 " + Past.Most + " 次。记录删掉时，助手那次改文件前留的备份也一起彻底删，找不回来。";
+        foot.Foreground = bad.Length > 0 ? Look.Bad : Look.Mute;
     }
     /// all：null 表示还在读
     public void Fill(IList<Record> all, bool canBack) {

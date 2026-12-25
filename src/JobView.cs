@@ -14,6 +14,7 @@ class Orders {
     public Action Start = () => { }, Drop = () => { }, Just = () => { };             // 开始做、算了、不用做直接回答
     public Action<bool> Nod = y => { };                                              // 清单外的那一步，同不同意
     public Action<string> Model = m => { }, Level = l => { }, Move = f => { };       // 换模型、换思考程度、选工作区
+    public Action<Agent> Swap = a => { };                                            // 换个助手
     public Func<string> Usual = () => "";                                            // 默认的工作区，空的就是没有
     public Action<Rule> Rule = r => { };
     public Action<Job> Fork = j => { };                                              // 不动原来的，另存一份；再点换回去
@@ -61,17 +62,23 @@ class FolderMenu : Menu {
 class HelperMenu : Menu {
     readonly Errand e;
     readonly Orders o;
-    public HelperMenu(Errand e, Orders o) : base(230) {
+    public HelperMenu(Errand e, Orders o) : base(250) {
         this.e = e;
         this.o = o;
         string model = Choices.Name(e.Can.Models, e.Can.Model);
-        Say(Agy.Name + (model.Length > 0 ? "，" + model : ""), e.Can.Levels.Count > 0 ? Choices.Name(e.Can.Levels, e.Can.Level).ToLowerInvariant() : "");
-        face.ToolTip = "点一下换模型" + (e.Can.Levels.Count > 0 ? "和思考程度" : "");
+        if (e.Name.StartsWith("DeepSeek")) model = System.Text.RegularExpressions.Regex.Replace(model, "(?i)^deepseek-", ""); // 前面写过了
+        Say(e.Name + (model.Length > 0 ? "，" + model : ""), e.Can.Levels.Count > 0 ? Choices.Name(e.Can.Levels, e.Can.Level).ToLowerInvariant() : "");
+        face.ToolTip = "点一下换" + (Agent.Found.Count > 1 ? "助手、" : "") + "模型" + (e.Can.Levels.Count > 0 ? "和思考程度" : "") + "，会记住";
     }
+    static TextBlock Head(string s) { var t = Look.Text(s, 12.5, Look.Mute); t.Margin = new Thickness(9, 3, 9, 1); return t; }
     protected override void Fill(StackPanel list, StackPanel foot) {
-        var head = Look.Text(Agy.Name + " 里能用的模型", 12.5, Look.Mute);
-        head.Margin = new Thickness(9, 3, 9, 1);
-        list.Children.Add(head);
+        var here = Agent.Found;
+        if (here.Count > 1) {
+            list.Children.Add(Head("交给谁"));
+            foreach (var x in here) { var a = x; bool now = Agent.Of(e.By) == a; list.Children.Add(Line(a.Name, "", now, () => { if (!now) o.Swap(a); })); }
+            list.Children.Add(Split());
+        }
+        list.Children.Add(Head(e.Can.Models.Count > 0 ? e.Name + " 里能用的模型" : "正在打开 " + e.Name + "…"));
         foreach (var m in e.Can.Models) { string id = m.Id; list.Children.Add(Line(m.Name, "", m.Id == e.Can.Model, () => o.Model(id))); }
         if (e.Can.Levels.Count == 0) return;
         foot.Children.Add(Split());
@@ -85,11 +92,11 @@ class RuleMenu : Menu {
     readonly Orders o;
     // {0}：工作区。写“这个文件夹”看不出是哪个
     static readonly string[] names = { "只做勾上的", "{0}里放手做" },
-        tips = { "只做勾上的，中途不用你确认。", "{0}里不问你，别处的先问。" },
-        about = { "清单外的先拦下，你点一下再接着做", "这里面新建和改动都不问你，别处的先问" };
+        tips = { "只做勾上的，中途不用你确认。", "{0}里新建、改、删都不问你，先备份，能撤回。运行命令、动别处的文件先问。" },
+        about = { "清单外的先拦下，你点一下再接着做", "这里面新建、改、改名、删都不问你，能撤回；别处的、没说过的上网先问" };
     static string Fit(string[] all, int i, Errand e) { return all[i].Replace("{0}", FolderMenu.Quote(e.Folder)); }
     public static string Tip(Errand e) { return Fit(tips, (int)e.Rule, e); }
-    public RuleMenu(Errand e, Orders o) : base(300) { this.e = e; this.o = o; Say(Fit(names, (int)e.Rule, e), ""); face.ToolTip = "点一下换，只管这次对话"; }
+    public RuleMenu(Errand e, Orders o) : base(300) { this.e = e; this.o = o; Say(Fit(names, (int)e.Rule, e), ""); face.ToolTip = "点一下换，会记住"; }
     protected override void Fill(StackPanel list, StackPanel foot) {
         for (int i = 0; i < names.Length; i++) {
             var rule = (Rule)i;
@@ -99,7 +106,7 @@ class RuleMenu : Menu {
             list.Children.Add(Row(Look.Ends(words, Look.Text(rule == e.Rule ? " ✓" : "", 13, Look.Mark)), () => o.Rule(rule)));
         }
         foot.Children.Add(Split());
-        var all = Look.Text("运行命令，哪一档都要你一条条点头。改动已有的文件前，先备份。", 12.5, Look.Mute);
+        var all = Look.Text("运行命令，哪一档都要你一条条点头。改动、删除已有的文件前，先备份。", 12.5, Look.Mute);
         all.Margin = new Thickness(9, 3, 9, 4);
         foot.Children.Add(all);
     }
@@ -328,7 +335,7 @@ class JobView : StackPanel {
     }
     /// 要运行一条命令：它说要干什么、要小心什么、命令原文，全给用户看
     Border Command(Want w) {
-        var s = Words("要运行这条命令，可以吗？", w.Why.Length > 0 ? Agy.Name + " 说：" + w.Why : Agy.Name + " 没说这条命令要干什么。看不懂就点“不行”。", w.Why.Length > 0 ? Look.Ink : Look.Bad);
+        var s = Words("要运行这条命令，可以吗？", w.Why.Length > 0 ? e.Name + " 说：" + w.Why : e.Name + " 没说这条命令要干什么。看不懂就点“不行”。", w.Why.Length > 0 ? Look.Ink : Look.Bad);
         foreach (string x in Risk.Of(w.Command)) s.Children.Add(Sub("小心：" + x, Look.Bad));
         var code = new TextBox {
             Text = w.Command, IsReadOnly = true, FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"), FontSize = 13, TextWrapping = TextWrapping.Wrap, MaxHeight = 150, Foreground = Look.Ink,
@@ -373,10 +380,10 @@ class JobView : StackPanel {
     }
     /// 没来问就做了的、看了清单外的，都照实说
     void Strays() {
-        if (e.Loose.Count > 0) body.Children.Add(Small("它没来问就做了：" + string.Join("；", e.Loose) + "。这类操作你在 " + Agy.Name + " 里允许过，所以这里拦不到。", Look.Bad));
+        if (e.Loose.Count > 0) body.Children.Add(Small("它没来问就做了：" + string.Join("；", e.Loose) + "。这类操作你在 " + e.Name + " 里允许过，所以这里拦不到。", Look.Bad));
         if (e.Peeked.Count == 0) return;
         var t = Small("它还看了：" + string.Join("；", e.Peeked.Take(5)) + (e.Peeked.Count > 5 ? "……一共 " + e.Peeked.Count + " 处" : "") + "。"
-            + (e.Peeked.Any(p => p.EndsWith("（没来问）")) ? "没来问的是 " + Agy.Name + " 自己放行的，这里拦不到。" : ""));
+            + (e.Peeked.Any(p => p.EndsWith("（没来问）")) ? "没来问的是 " + e.Name + " 自己放行的，这里拦不到。" : ""));
         t.ToolTip = string.Join("\n", e.Peeked);
         body.Children.Add(t);
     }
@@ -397,8 +404,9 @@ class JobView : StackPanel {
             if (j.Made.Count > 3) body.Children.Add(FileRow(j.Place, "都在" + FolderMenu.Quote(j.Place) + "里", j.Made));
             else foreach (string p in j.Made) body.Children.Add(FileRow(p, j.Did && j.All.Count == 1 ? j.Result : j.Title));
         }
-        if (e.Todo.Any(j => j.Same.Count > 0)) body.Children.Add(Small(Agy.Name + " 看过，觉得不用改，就没有动。想重新做，在下面说“重新做，盖掉原来的”。"));
-        foreach (string p in e.Extra.Where(File.Exists)) body.Children.Add(FileRow(p, "清单外，你允许的"));
+        if (e.Todo.Any(j => j.Same.Count > 0)) body.Children.Add(Small(e.Name + " 看过，觉得不用改，就没有动。想重新做，在下面说“重新做，盖掉原来的”。"));
+        foreach (string p in e.Extra.Where(File.Exists)) body.Children.Add(FileRow(p, e.Granted.Any(w => Gate.Same(w.What, p)) ? "清单外，你允许的" : "清单外的"));
+        if (e.Also.Count > 0) { var also = Small("清单外，它在工作区里还" + Job.Few(e.Also, 5) + "。备份过了，点“撤回这次”能拿回来。"); also.ToolTip = string.Join("\n", e.Also.Take(60)); body.Children.Add(also); }
         var idle = e.Granted.Where(w => w.Kind == "write" && !e.Extra.Any(p => Gate.Same(p, w.What))).ToList();
         if (idle.Count > 0) body.Children.Add(Small("你允许了，它没写：" + string.Join("、", idle.Select(w => FolderMenu.Brief(w.What, e.Folder)))));
         foreach (var j in not.Where(j => j.Why.Length > 0)) body.Children.Add(Small("“" + j.Title + "”没做成：" + j.Why, Look.Bad));
@@ -414,13 +422,13 @@ class JobView : StackPanel {
         if (other.Count > 0) body.Children.Add(Small("它还想：" + string.Join("；", other) + "。没让它做。需要的话在下面说一声。", Look.Bad));
         if (never.Count > 0) body.Children.Add(Small("它还想：" + string.Join("；", never) + "。不让它做这类事。", Look.Bad));
         Strays();
-        if (e.Said.Length > 0) body.Children.Add(Small(Agy.Name + " 说：" + e.Said));
+        if (e.Said.Length > 0) body.Children.Add(Small(e.Name + " 说：" + e.Said));
         if (e.Trail.Count > 0) {
             var undo = Look.Sure("撤回这次", "再点一下就撤回", () => o.Undo(e));
             undo.FontSize = 13;
             foot.Children.Add(Look.Ends(Look.Text(e.Ran.Count > 0 ? "做得不对？除了命令做的，都能变回原样。" : "做得不对？能全部变回原样。", 13, Look.Mute), undo));
         }
-        if (e.Kept.Length == 0 || e.Todo.Any(j => j.Fine) && !e.Todo.Any(j => j.Old && !j.Fine) && e.Extra.Count + e.Loose.Count == 0) return; // 原来的一个都没动，就不提备份
+        if (e.Kept.Length == 0 || e.Todo.Any(j => j.Fine) && !e.Todo.Any(j => j.Old && !j.Fine) && e.Extra.Count + e.Also.Count + e.Loose.Count == 0) return; // 原来的一个都没动，就不提备份
         var back = Chip("Chip", "看备份", () => o.Open(e.Kept));
         back.Padding = new Thickness(10, 2, 10, 3);
         var line = Look.Ends(Look.Text("改动前的原文件留了一份。", 13, Look.Mute), back);

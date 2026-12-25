@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
-/// 权限等级。Listed：只做勾上的，清单外的先拦下，做完再给用户点；Folder：工作区里放手做，别处先问
+/// 权限等级。Listed：只做勾上的，清单外的先拦下，做完再给用户点；Folder：工作区里能撤回的都放手做，撤不回的、别处的先问
 enum Rule { Listed, Folder }
 enum Verdict { No, Ask, Yes }
 
@@ -21,7 +21,7 @@ class Want : Json {
 
     // 只写了文件名的，要名字对得上才算；写了完整路径的，不管叫什么都算。文件的内容里也会有路径，不能算
     static readonly Regex named = new Regex(@"(?i)^(target|absolute|file|source|destination|dest|new|old|directory|search)?_?(path|file|filepath|filename|uri)$"),
-        body = new Regex(@"(?i)content|text|patch|diff|instruction|description|prompt|explanation|reason|string|query|pattern"),
+        body = new Regex(@"(?i)content|text|patch|diff|instruction|description|prompt|explanation|reason|justification|string|query|pattern"),
         tool = new Regex(@"(?i)^(create|write|overwrite|edit|insert|replace|str_replace|append|view|read)$"), // 改文件的工具也管自己的动作叫 command
         rooted = new Regex(@"^(file:|[A-Za-z]:|\\|/|~)"),
         drops = new Regex(@"(?i)\b(delete|remove|unlink|rename|move)\b|删除|移动|改名"),
@@ -32,7 +32,33 @@ class Want : Json {
         lines = new Regex(@"(?<=\.\w{1,8})(:\d+([-:]\d+)*|#L\d+(-L?\d+)?)$"), // 看第几行到第几行，跟在文件名后面
         dig = new Regex(@"(?i)query|pattern|regex|glob|include|needle|^(paths|files)$|search_?(term|text|string)"),
         surf = new Regex(@"(?i)web[ _]?search|search_web|\b(search|searching|browse|browsing|google)\b.*\b(web|internet|online)\b|联网|上网|网页");
+    // DeepSeek Harness 和 Claude Code 不说是哪一类，标题就是工具的名字
+    static readonly Dictionary<string, string> tools = new Dictionary<string, string> {
+        { "read", "read" }, { "read_image", "read" }, { "glob", "search" }, { "grep", "search" }, { "write", "edit" }, { "edit", "edit" }, { "apply_patch", "edit" },
+        { "pwsh", "execute" }, { "bash", "execute" }, { "powershell", "execute" }, { "web_search", "fetch" }, { "web_fetch", "fetch" }, { "websearch", "fetch" }, { "webfetch", "fetch" }
+    };
+    static readonly Regex patch = new Regex(@"(?m)^\*\*\* (?:(Add|Update|Delete) File|(Move) to): *(.+?) *\r?$");
+    /// 换成别家也有的说法：是哪一类，动哪几个文件
+    static object Plainer(object call, string folder) {
+        string kind, name = Str(call, "title").ToLowerInvariant();
+        object raw = Get(call, "rawInput");
+        if (Str(call, "kind").Length > 0 && Str(call, "kind") != "other" || !tools.TryGetValue(name, out kind)) return call;
+        var places = new System.Collections.ArrayList();
+        Action<string> at = p => places.Add(Map("path", p));
+        string title = "";
+        if (name == "apply_patch") {
+            var all = patch.Matches(Str(raw, "input")).Cast<Match>().ToList();
+            foreach (var m in all) at(m.Groups[3].Value);
+            if (all.Any(m => m.Groups[1].Value == "Delete" || m.Groups[2].Length > 0)) kind = "delete"; // 删掉的、挪走的，原来的位置上都没了
+        } else if (kind == "search") {
+            string what = Str(raw, "pattern");
+            if (Str(raw, "path").Length == 0) at(folder); // 没说在哪找，就是它待的地方
+            if (name == "glob" && (rooted.IsMatch(what) || what.Contains(".."))) at(what);
+        } else if (kind == "fetch") title = Str(raw, "query").Length > 0 ? Str(raw, "query") : string.Join("、", Each(raw, "queries").Select(q => q as string ?? Str(q, "query")).Where(q => q.Length > 0));
+        return Map("kind", kind, "title", title, "rawInput", raw, "locations", places);
+    }
     public static Want Of(object call, string folder) {
+        call = Plainer(call, folder);
         var w = new Want { Kind = Str(call, "kind").ToLowerInvariant(), Title = Str(call, "title"), Folder = folder };
         if (w.Kind.Length == 0) w.Kind = "other";
         var found = Each(call, "locations").Select(x => Str(x, "path"))
@@ -49,7 +75,7 @@ class Want : Json {
             if (p.Length == 0 && w.Odd.Length == 0) w.Odd = Short(x);
             if (!w.Paths.Contains(p, StringComparer.OrdinalIgnoreCase)) w.Paths.Add(p);
         }
-        if (w.Command.Length > 0) w.Kind = "execute";
+        if (w.Command.Length > 0) { w.Kind = "execute"; w.Why = Short(Str(raw, "justification").Length > 0 ? Str(raw, "justification") : Str(raw, "description"), 160); }
         else if (w.Kind == "other" && drops.IsMatch(w.Title)) w.Kind = moves.IsMatch(w.Title) ? "move" : "delete";
         if (w.Kind != "move") return w;
         w.From = Gate.Full(w.From, folder) ?? "";
@@ -106,7 +132,7 @@ static class Risk {
         new[] { "会装东西或卸载东西", @"\b(winget|choco|scoop|pip3?|npm|pnpm|yarn|cargo|gem|conda|uv|dotnet|go)\b.*\b(install|uninstall|add|remove|i)\b|\bmsiexec\b|\b(un)?install-(module|package|script)\b|\b(setup|install(er)?)[\w.-]*\.(exe|msi)\b" },
         new[] { "会从网上下一段程序直接运行，看不到里面写了什么", @"\b(iex|invoke-expression)\b|\|\s*(ba|z)?sh\b|\b(npx|bunx|uvx)\b" },
         new[] { "会连网，可能把东西发出去", @"\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|ssh|scp|sftp|ftp|rclone|send-mailmessage)\b|\bgit\b.*\b(push|clone|pull|fetch)\b|https?://" },
-        new[] { "会改系统或软件的设置", @"\breg(\.exe)?\s+(add|delete|import)\b|\b(set|new|remove)-itemproperty\b|\bhk(lm|cu):|\b(schtasks|netsh|setx|takeown|icacls|runas)\b|\bsc(\.exe)?\s+(create|config|delete|stop)\b|\bset-(executionpolicy|service|mppreference)\b|-verb\s+runas|\.(ssh|gemini|aws|gnupg)\b" },
+        new[] { "会改系统或软件的设置", @"\breg(\.exe)?\s+(add|delete|import)\b|\b(set|new|remove)-itemproperty\b|\bhk(lm|cu):|\b(schtasks|netsh|setx|takeown|icacls|runas)\b|\bsc(\.exe)?\s+(create|config|delete|stop)\b|\bset-(executionpolicy|service|mppreference)\b|-verb\s+runas|\.(ssh|gemini|dsh|claude|aws|gnupg)\b" },
         new[] { "会关掉正在用的程序，或者关机重启", @"\b(taskkill|stop-process|shutdown|restart-computer|stop-computer|logoff)\b" },
         new[] { "会运行一个脚本，里面写了什么这里看不到", @"[\w)""']\.(ps1|bat|cmd|vbs|js|wsf|py|sh)\b" }
     };
@@ -147,20 +173,28 @@ class Gate {
         Into = new List<string>(),                  // 这些文件夹里能新建文件，名字做的时候才定。已有的不能动
         Made = new List<string>();                  // 在那里面新建出来的，还能接着改
 
-    /// 删除、移动、换权限，哪个等级都不让它自己来：要写进清单，由 Asking 动手。命令要勾了那件事，再一条条点头
+    /// 只做勾上的：删除、移动要写进清单，由 Asking 动手；命令要勾了那件事。放手做：工作区里的删和挪也让它来，动之前先备份。命令哪一档都要一条条点头
     public Verdict Judge(Want w, Rule rule) {
-        bool writes = w.Kind == "edit", reads = w.Kind == "read" || w.Kind == "search";
-        if (w.Kind == "execute") return Runs && Risk.Bar(w.Command).Length == 0 ? Verdict.Ask : Verdict.No;
-        if (Banned(w.Kind) || writes && w.Paths.Any(Office.Is)) return Verdict.No; // Word 这些它写不出真的，只能写草稿
+        bool writes = w.Kind == "edit", reads = w.Kind == "read" || w.Kind == "search", free = rule == Rule.Folder;
+        if (w.Kind == "execute") return (Runs || free) && Risk.Bar(w.Command).Length == 0 ? Verdict.Ask : Verdict.No;
+        if (w.Kind == "switch_mode" || writes && w.Paths.Any(Office.Is)) return Verdict.No; // Word 这些它写不出真的，只能写草稿
+        if (w.Kind == "delete" || w.Kind == "move") return free && Clears(w) ? Verdict.Yes : Verdict.No;
         if ((writes || reads) && w.Paths.Count > 0 && w.Paths.All(Notes)) return Verdict.Yes;
         if (w.Paths.Any(p => p.Length > 0 && Never(p))) return Verdict.No;
         if (w.Kind == "fetch" && Web && w.Paths.Count == 0) return Verdict.Yes;
         bool known = w.Paths.Count > 0 && w.Paths.All(p => p.Length > 0);
         if ((writes || reads) && known) {
             if (w.Paths.All(p => reads ? Sees(p, w.Digs) : Writes(p))) return Verdict.Yes;
-            if (rule == Rule.Folder && w.Paths.All(p => reads ? Sees(p, w.Digs) : Writes(p) || Under(p, Folder) && !Winds(p, Folder) && !Program(p))) return Verdict.Yes;
+            if (free && w.Paths.All(p => reads ? Sees(p, w.Digs) : Writes(p) || Within(p))) return Verdict.Yes;
         }
-        return rule == Rule.Listed ? Verdict.No : Verdict.Ask;
+        return free ? Verdict.Ask : Verdict.No;
+    }
+    /// 真的在工作区里
+    bool Within(string path) { return Under(path, Folder) && !Winds(path, Folder); }
+    /// 要删、要挪的都在工作区里，而且不会盖掉别的
+    bool Clears(Want w) {
+        if (w.Paths.Count == 0 || !w.Paths.All(p => p.Length > 0 && Within(p) && (!There(p) || Pinned(p, Folder).Length == 0))) return false;
+        return w.Kind == "delete" || w.From.Length > 0 && w.To.Length > 0 && Within(w.From) && Within(w.To) && Lands(w.From, w.To, Folder).Length == 0 && (!There(w.To) || Same(w.From, w.To));
     }
     bool Listed(string path) { return Files.Any(f => Same(f, path)) && !Link(path); }
     bool Writes(string path) { return Listed(path) || Fresh(path); }
@@ -173,7 +207,6 @@ class Gate {
         return Listed(path) || Same(path, Folder) || Under(path, Folder) && !Winds(path, Folder)
             || Reads.Concat(Made).Any(r => Same(r, path) && !Link(path) || Under(path, r) && !Winds(path, r)) || !digs && Into.Any(d => Same(d, path));
     }
-    static bool Banned(string kind) { return kind == "delete" || kind == "move" || kind == "switch_mode"; }
     /// 怎么都不会放行的
     public static bool Barred(Want w) { return w.Kind == "switch_mode" || w.Kind == "execute" && Risk.Bar(w.Command).Length > 0 || w.Paths.Any(p => p.Length > 0 && Never(p)); }
     /// 拦下的这一步，差哪几样没允许。用户点个头就能做的才算，不然就是空的
@@ -277,16 +310,18 @@ class Gate {
         for (string p = path; p != null && Under(p, folder); p = Path.GetDirectoryName(p)) if (Link(p)) return true;
         return false;
     }
-    static bool Link(string path) {
+    public static bool Link(string path) {
         try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
         catch (FileNotFoundException) { return false; } catch (DirectoryNotFoundException) { return false; }
         catch (IOException) { return true; } catch (UnauthorizedAccessException) { return true; }
     }
-    /// 助手自己记的草稿，不是用户的东西
+    /// 助手自己记的草稿，不是用户的东西。太长的结果，Claude Code 会先存成文件再回头看
     public static bool Notes(string path) {
-        return Under(path, Path.Combine(Dir(Environment.SpecialFolder.UserProfile), ".gemini")) && Regex.IsMatch(path, @"(?i)\\brain\\.+\.(md|txt|json)$");
+        string home = Dir(Environment.SpecialFolder.UserProfile);
+        return Under(path, Path.Combine(home, ".gemini")) && Regex.IsMatch(path, @"(?i)\\brain\\.+\.(md|txt|json)$")
+            || Under(path, Path.Combine(home, ".claude", "projects")) && Regex.IsMatch(path, @"(?i)\\tool-results\\[^\\]+\.(txt|json)$");
     }
-    /// 双击就会运行的。放手做也要先问
+    /// 双击就会运行的
     public static bool Program(string path) {
         return Regex.IsMatch(Path.GetExtension(path), @"(?i)^\.(exe|com|scr|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|msi|reg|lnk|url|dll|cpl|jar|py|pyw|sh)$");
     }
@@ -299,7 +334,7 @@ class Gate {
             Dir(Environment.SpecialFolder.Windows), Dir(Environment.SpecialFolder.ProgramFiles), Dir(Environment.SpecialFolder.ProgramFilesX86),
             Dir(Environment.SpecialFolder.CommonApplicationData), Dir(Environment.SpecialFolder.ApplicationData),
             Dir(Environment.SpecialFolder.LocalApplicationData),
-            Path.Combine(home, ".gemini"), Path.Combine(home, ".ssh"), Home
+            Path.Combine(home, ".gemini"), Path.Combine(home, ".dsh"), Path.Combine(home, ".claude"), Path.Combine(home, ".claude.json"), Path.Combine(home, ".ssh"), Home
         }.Any(d => d.Length > 0 && (Same(path, d) || Under(path, d)));
     }
     public static string Home = AppDomain.CurrentDomain.BaseDirectory; // Asking 自己在哪
@@ -318,12 +353,31 @@ class Gate {
     public static bool Room(string folder) { return Fits(folder) && Directory.Exists(folder); }
 }
 
-/// 改动之前留一份原来的。一次任务一个文件夹，放在程序旁边的 backup 里
+/// 改动之前留一份原来的。一次任务一个文件夹，放在程序旁边的 backup 里，删历史时跟着删
 class Backup {
+    public const int Many = 2000; public const long Big = 300000000; // 删掉、挪走之前整个复制一份，超过这么多就不复制，改成放回收站
     public static string Where = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "backup");
     readonly Dictionary<string, string> kept = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    readonly List<string> rooms = new List<string>(), fresh = new List<string>(); // rooms：可能要没了的文件夹；fresh：可能要新建的，外层在前
     readonly string into;
     bool used;
+    static readonly Regex own = new Regex(@"^[0-9]{8}-[0-9]{6}-[0-9]{3}\z"); // 自己起的名字。别的名字是用户放进来的，不碰
+    /// 彻底删掉这几份，不进回收站。some：记着的位置，null 是全部。只看最后那段名字，只在 Where 里找，记错了也删不到别处去。没删干净就返回 false
+    public static bool Drop(IEnumerable<string> some) {
+        if (!Directory.Exists(Where)) return true;
+        bool all = true;
+        foreach (string name in (some ?? Directory.GetDirectories(Where)).Select(p => p.Substring(p.LastIndexOf('\\') + 1)).Where(n => own.IsMatch(n)).Distinct()) {
+            string at = Path.Combine(Where, name);
+            if (!Directory.Exists(at) || Gate.Link(at)) continue;
+            try {
+                // 备份都直接放在这一层。里面还有文件夹，就是用户放的，留着
+                foreach (string f in Directory.GetFiles(at)) { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); } // 只读的不先改掉就删不了
+                if (!Directory.EnumerateFileSystemEntries(at).Any()) Directory.Delete(at);
+            }
+            catch (IOException) { all = false; } catch (UnauthorizedAccessException) { all = false; }
+        }
+        return all;
+    }
     /// old：接着做的，还放在上次那个文件夹里
     public Backup(string old = "") { used = old.Length > 0; into = used ? old : Path.Combine(Where, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")); }
     public string Folder { get { return used ? into : ""; } }
@@ -331,15 +385,49 @@ class Backup {
     public string Place { get { return into; } }
     /// 从上次问到现在，哪些真的动过了，好撤回。made：不在这里登记过的新文件
     public List<Trace> Tell(IEnumerable<string> made) {
-        var all = kept.Where(x => File.Exists(x.Key) && (x.Value.Length == 0 || Proof.Mark(x.Key) != Proof.Mark(x.Value))).Select(x => new Trace(x.Value.Length == 0 ? "new" : "change", x.Key, x.Value))
+        // 退的时候从最后一条往前：先拿走新的，再把没了的放回来
+        var all = rooms.Where(d => !Directory.Exists(d)).Select(d => new Trace("room", d))
+            .Concat(kept.Where(x => x.Value.Length > 0 && !File.Exists(x.Key)).Select(x => new Trace("gone", x.Key, x.Value)))
+            .Concat(fresh.Where(Directory.Exists).Select(d => new Trace("folder", d)))
+            .Concat(kept.Where(x => File.Exists(x.Key) && (x.Value.Length == 0 || Proof.Mark(x.Key) != Proof.Mark(x.Value))).Select(x => new Trace(x.Value.Length == 0 ? "new" : "change", x.Key, x.Value)))
             .Concat(made.Where(p => !kept.ContainsKey(p) && File.Exists(p)).Select(p => new Trace("new", p))).ToList();
         kept.Clear();
+        rooms.Clear();
+        fresh.Clear();
         return all;
+    }
+    /// 要没了的：文件，或者整个文件夹。to：挪到哪，空的就是删掉。东西太多、备份不了就返回 false，什么都还没动
+    public bool Part(string path, string to = "") {
+        if (!Directory.Exists(path)) return (!File.Exists(path) || new FileInfo(path).Length <= Big) && Keep(path) && (to.Length == 0 || Keep(to));
+        try {
+            var top = new DirectoryInfo(path);
+            var all = new List<FileSystemInfo> { top };
+            long size = 0;
+            foreach (var x in top.EnumerateFileSystemInfos("*", SearchOption.AllDirectories)) {
+                all.Add(x);
+                if (x is FileInfo) size += ((FileInfo)x).Length;
+                if (all.Count > Many || size > Big || (x.Attributes & FileAttributes.ReparsePoint) != 0) return false; // 指到别处去的，不跟过去
+            }
+            foreach (var x in all) {
+                string goes = to.Length == 0 ? "" : to + x.FullName.Substring(top.FullName.Length);
+                if (x is FileInfo) { if (!Keep(x.FullName) || goes.Length > 0 && !Keep(goes)) return false; continue; }
+                if (!rooms.Contains(x.FullName)) rooms.Add(x.FullName);
+                if (goes.Length > 0) Rooms(goes);
+            }
+            return true;
+        }
+        catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
+    }
+    /// 现在还没有的几层文件夹，撤回时一起收走
+    void Rooms(string folder) {
+        var lack = new List<string>();
+        for (string d = folder; d != null && !Directory.Exists(d); d = Path.GetDirectoryName(d)) if (!fresh.Contains(d, StringComparer.OrdinalIgnoreCase)) lack.Insert(0, d);
+        fresh.AddRange(lack);
     }
     /// 备份好了，或者本来就没有这个文件，返回 true
     public bool Keep(string path) {
         if (kept.ContainsKey(path)) return true;
-        if (!File.Exists(path)) { kept[path] = ""; return true; } // 本来没有，后来它自己写的，再改也不用备份
+        if (!File.Exists(path)) { kept[path] = ""; Rooms(Path.GetDirectoryName(path)); return true; } // 本来没有，后来它自己写的，再改也不用备份
         try {
             Directory.CreateDirectory(into);
             string to = Path.Combine(into, Path.GetFileName(path));

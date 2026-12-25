@@ -65,6 +65,7 @@ static class Past {
     public const int Most = 200; public static string Where = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "history");
     static JavaScriptSerializer Js() { return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }; }
     static string At(string id) { return Path.Combine(Where, id + ".dat"); }
+    public static Func<string, bool> Using = id => false; // 哪次对话正开着
     static FileInfo[] Files() { var d = new DirectoryInfo(Where); return d.Exists ? d.GetFiles("*.dat") : new FileInfo[0]; }
 
     /// 给一次新的对话起个文件名
@@ -79,27 +80,39 @@ static class Past {
                 part, ProtectedData.Protect(Encoding.UTF8.GetBytes(Js().Serialize(r)), null, DataProtectionScope.CurrentUser));
             File.Delete(to);
             File.Move(part, to);
-            foreach (var f in Files().OrderByDescending(f => f.LastWriteTimeUtc).ThenByDescending(f => f.Name).Skip(Most)) f.Delete();
+            // 正开着的先不丢：备份没了，窗口里的“撤回这次”就用不了
+            foreach (var f in Files().OrderByDescending(f => f.LastWriteTimeUtc).ThenByDescending(f => f.Name).Skip(Most).Where(f => !Using(Id(f)))) Drop(f);
             return true;
         } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; } catch (CryptographicException) { return false; }
     }
-    /// 最近的在前。读不了的跳过
-    public static List<Record> Load() {
-        var o = new List<Record>(); var js = Js();
-        foreach (var f in Files()) try {
-            var r = js.Deserialize<Record>(
-                Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(f.FullName), null, DataProtectionScope.CurrentUser)));
-            if (r != null && r.Turns.Count > 0) { r.Id = Path.GetFileNameWithoutExtension(f.Name); o.Add(r); }
-        } catch (Exception) { }
-        return o.OrderByDescending(r => r.When).ToList();
+    static string Id(FileInfo f) { return Path.GetFileNameWithoutExtension(f.Name); }
+    /// 读不了的是 null
+    static Record Read(FileInfo f) {
+        try {
+            var r = Js().Deserialize<Record>(Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(f.FullName), null, DataProtectionScope.CurrentUser)));
+            if (r == null || r.Turns.Count == 0) return null;
+            r.Id = Id(f);
+            return r;
+        } catch (Exception) { return null; }
     }
-    /// 删一条，或者（null）全部。删不掉就返回 false
+    /// 最近的在前。读不了的跳过
+    public static List<Record> Load() { return Files().Select(Read).Where(r => r != null).OrderByDescending(r => r.When).ToList(); }
+    /// 删一条，或者（null）全部，助手做事时留的备份一起删。全部删时，没有主的备份也删。没删干净就返回 false，那一条还留着，能再删一次
     public static bool Delete(Record r) {
         try {
-            if (r != null) File.Delete(At(r.Id));
-            else foreach (var f in Files()) f.Delete();
-            return true;
+            if (r != null) return Backup.Drop(Kept(r)) & Drop(new FileInfo(At(r.Id))); // 手里的和存着的都看：正在做的还没存
+            bool all = true;
+            foreach (var f in Files()) all &= Drop(f);
+            return Backup.Drop(null) && all;
         } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
+    }
+    static IEnumerable<string> Kept(Record r) { return r.Turns.Where(s => s.Errand != null).Select(s => s.Errand.Kept ?? ""); }
+    /// 先删备份再删记录：反过来，备份删不掉时就没人记得它了
+    static bool Drop(FileInfo f) {
+        var r = Read(f);
+        if (r != null && !Backup.Drop(Kept(r))) return false;
+        f.Delete();
+        return true;
     }
     public static string Day(DateTime t, DateTime now) {
         string at = " " + t.ToString("HH:mm");
