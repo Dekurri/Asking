@@ -7,7 +7,7 @@ using System.Windows.Media;
 
 [assembly: System.Reflection.AssemblyTitle("Asking")]
 [assembly: System.Reflection.AssemblyProduct("Asking")]
-[assembly: System.Reflection.AssemblyVersion("2.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.3.1.0")]
 
 /// 开机自动启动：当前 Windows 账号的“启动”记录，默认没有。程序挪了地方就算没开
 static class Boot {

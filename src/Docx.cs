@@ -1,4 +1,4 @@
-// Word 文件：读出里面的字，从头写一份，在原来的上面只改几处。不用装 Word。
+// Word 文件：读出里面的字（连页眉页脚和批注），从头写一份，在原来的上面只改几处。不用装 Word。
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -13,11 +13,20 @@ static class Docx {
 
     // ---- 一段里的字 ----
     /// 一段里的一小截：字、换行，或者动不了的东西（图、公式、脚注）
-    class Atom { public XElement At; public string Text = ""; public char Fixed; } // Fixed：动不了的，用一个平时用不到的字代替它
-    const char First = '\uE000';
+    class Atom { public XElement At; public string Text = "", Page = ""; public char Fixed; public List<XElement> All; } // Fixed：动不了的，用一个平时用不到的字代替它。Page：会自己变的页码、总页数，All 是它的每一块
+    const char First = '\uE000', PageNo = '\uE400', PageAll = '\uE401'; // 后两个：要新加的页码、总页数
+    /// 会自己变的字（Word 叫“域”），从哪里开始、写的是什么
+    class Field { public int From; public string Code = ""; public List<XElement> All = new List<XElement>(); }
+    static string Page(string code) { var m = Regex.Match(code ?? "", @"(?i)^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b"); return !m.Success ? "" : m.Groups[1].Value.Length == 4 ? "页码" : "总页数"; }
+    static readonly Regex paged = new Regex(@"〔(页码|总页数)[^〕]*〕");
+    static string New(Match m) { return (m.Groups[1].Value == "页码" ? PageNo : PageAll).ToString(); }
     static readonly Regex held = new Regex(@"〔(图|公式|注)(\d+)[^〕]*〕");
-    static List<Atom> Atoms(XElement p) { var all = new List<Atom>(); Gather(p, all); return all; }
-    static void Gather(XElement x, List<Atom> all) {
+    static List<Atom> Atoms(XElement p) { var all = new List<Atom>(); Gather(p, all, new Stack<Field>()); return all; }
+    static void Hold(List<Atom> all, XElement at, string page = "", List<XElement> parts = null) {
+        char k = (char)(First + all.Count(a => a.Fixed != 0));
+        all.Add(new Atom { At = at, Text = k.ToString(), Fixed = k, Page = page, All = parts });
+    }
+    static void Gather(XElement x, List<Atom> all, Stack<Field> open) {
         foreach (var c in x.Elements()) {
             string n = c.Name.LocalName;
             bool w = c.Name.Namespace == W;
@@ -26,10 +35,23 @@ static class Docx {
             else if (w && n == "tab") all.Add(new Atom { At = c, Text = "\t" });
             else if (w && (n == "br" || n == "cr")) { if ((string)c.Attribute(W + "type") == null || (string)c.Attribute(W + "type") == "textWrapping") all.Add(new Atom { At = c, Text = "\n" }); }
             else if (w && n == "noBreakHyphen") all.Add(new Atom { At = c, Text = "-" });
-            else if (w && (n == "drawing" || n == "pict" || n == "object" || n == "footnoteReference" || n == "endnoteReference") || c.Name == M + "oMath") {
-                char k = (char)(First + all.Count(a => a.Fixed != 0));
-                all.Add(new Atom { At = c, Text = k.ToString(), Fixed = k });
-            } else Gather(c, all);
+            else if (w && (n == "drawing" || n == "pict" || n == "object" || n == "footnoteReference" || n == "endnoteReference") || c.Name == M + "oMath") Hold(all, c);
+            else if (w && n == "fldSimple" && Page((string)c.Attribute(W + "instr")).Length > 0) Hold(all, c, Page((string)c.Attribute(W + "instr")), new List<XElement> { c });
+            else if (w && n == "instrText") { if (open.Count > 0) { open.Peek().Code += c.Value; open.Peek().All.Add(c); } }
+            else if (w && n == "fldChar") {
+                string how = (string)c.Attribute(W + "fldCharType");
+                if (how == "begin") open.Push(new Field { From = all.Count });
+                if (open.Count == 0) continue;
+                var f = open.Peek();
+                f.All.Add(c);
+                if (how != "end") continue;
+                open.Pop();
+                string page = Page(f.Code);
+                if (page.Length == 0) continue; // 别的（目录、引用、日期）照旧当普通的字
+                f.All.AddRange(all.Skip(f.From).Select(a => a.At));
+                all.RemoveRange(f.From, all.Count - f.From);
+                Hold(all, f.All[0], page, f.All);
+            } else Gather(c, all, open);
         }
     }
     /// 写给人看：动不了的东西写成〔图1〕
@@ -37,6 +59,7 @@ static class Docx {
         var o = new StringBuilder();
         foreach (var a in atoms) {
             if (a.Fixed == 0) { o.Append(a.Text); continue; }
+            if (a.Page.Length > 0) { o.Append("〔" + a.Page + "〕"); continue; }
             string n = a.At.Name.LocalName, says = n == "oMath" ? string.Join("", a.At.Descendants(M + "t").Select(t => t.Value)).Replace('〕', ')') : "";
             o.Append("〔" + (n == "oMath" ? "公式" : n.EndsWith("Reference") ? "注" : "图") + (a.Fixed - First + 1) + (says.Length > 0 ? "：" + says : "") + "〕");
         }
@@ -64,16 +87,23 @@ static class Docx {
     }
     /// 所有段落，按先后。编号就是它在这里面排第几，从 1 开始
     static List<XElement> Paras(XElement body) { return body.Descendants(W + "p").Where(p => !p.Ancestors(MC + "Fallback").Any()).ToList(); }
-    /// marks：每段前面写上编号，好说清要改哪段
-    public static string Read(string path, bool marks) {
+    /// marks：每段前面写上编号，好说清要改哪段；more：页眉页脚和批注也写在后面
+    public static string Read(string path, bool marks, bool more = true) {
         var p = Pack.Open(path);
         string main = p.Main(Path.GetFileName(path));
         var body = Body(p.Xml(main), Path.GetFileName(path));
         var heads = Heads(p, main);
         var ids = new Dictionary<XElement, int>();
-        foreach (var x in Paras(body)) ids[x] = ids.Count + 1;
+        var edges = more ? Edges(p, main, body) : new List<Edge>();
+        foreach (var x in Paras(body).Concat(edges.SelectMany(e => Paras(e.Doc.Root)))) ids[x] = ids.Count + 1; // 页眉页脚的编号接着正文往下数，Change 里也是
         var o = new StringBuilder();
         Walk(body, o, ids, heads, marks);
+        foreach (var e in edges) {
+            var one = new StringBuilder();
+            Walk(e.Doc.Root, one, ids, heads, marks);
+            if (marks || one.ToString().Trim().Length > 0) o.Append((marks ? "" : "\n") + "（" + e.Name + "）\n" + one);
+        }
+        if (more) Told(p, main, body, ids, marks, o);
         return Regex.Replace(o.ToString(), @"\n{3,}", "\n\n").Trim('\n');
     }
     static void Walk(XElement box, StringBuilder o, Dictionary<XElement, int> ids, Dictionary<string, int> heads, bool marks) {
@@ -117,12 +147,27 @@ static class Docx {
         var pack = Pack.Open(path);
         string main = pack.Main(Path.GetFileName(path));
         var doc = pack.Xml(main);
-        var all = Paras(Body(doc, Path.GetFileName(path)));
+        var body = Body(doc, Path.GetFileName(path));
+        var edges = Edges(pack, main, body);
+        var all = Paras(body).Concat(edges.SelectMany(e => Paras(e.Doc.Root))).ToList();
+        Notes notes = null;
         var after = new Dictionary<XElement, XElement>(); // 在同一处加好几段时，后加的排在后面
         int n = 0;
         foreach (string raw in orders.Replace("\r", "").TrimStart('\uFEFF').Split('\n')) {
             if (raw.Trim().Length == 0 || raw.TrimStart().StartsWith("```")) continue;
-            var m = one.Match(raw);
+            var m = edge.Match(raw);
+            if (m.Success) { if (Border(pack, main, body, edges, m.Groups["which"].Value == "页脚", m.Groups["how"].Value, m.Groups["say"].Value)) n++; continue; }
+            m = note.Match(raw);
+            if (m.Success) {
+                int on;
+                var at = int.TryParse(m.Groups["id"].Value, out on) && on >= 1 && on <= all.Count ? all[on - 1] : null;
+                if (at == null) throw new UserError("助手写的改动看不懂：“" + Want.Short(raw, 40) + "”，原文件没有动");
+                if (at.Parent == null || at.Ancestors().Last() != doc.Root) throw new UserError("批注加不上：那一段已经删掉了，或者在页眉页脚里，原文件没有动");
+                (notes = notes ?? new Notes(pack, main, doc)).Add(at, m.Groups["on"].Value, m.Groups["say"].Value);
+                n++;
+                continue;
+            }
+            m = one.Match(raw);
             int id = 0, like = 0;
             string how = m.Groups["how"].Value, say = m.Groups["say"].Value;
             if (!m.Success || !int.TryParse(m.Groups["id"].Value, out id) || id < 1 || id > all.Count || how.Length > 1 && (!int.TryParse(how.Substring(1), out like) || like < 1 || like > all.Count))
@@ -139,6 +184,8 @@ static class Docx {
             else if (p.Parent != null && Rewrite(p, say)) n++;
         }
         if (n == 0) return 0;
+        foreach (var e in edges.Where(e => e.Moved)) pack.Put(e.Part, e.Doc);
+        if (notes != null) notes.Save();
         pack.Put(main, doc);
         pack.Save(to);
         return n;
@@ -148,9 +195,9 @@ static class Docx {
         (after.TryGetValue(at, out last) && last.Parent != null ? last : at).AddAfterSelf(x);
         after[at] = x;
     }
-    /// 删掉一段。格子里最后一段、管着分节的那段不能没有，只清空
+    /// 删掉一段。格子、页眉页脚里最后一段，管着分节的那段，不能没有，只清空
     static void Gone(XElement p) {
-        bool only = p.Parent.Name == W + "tc" && p.Parent.Elements(W + "p").Count() == 1, ends = p.Element(W + "pPr") != null && p.Element(W + "pPr").Element(W + "sectPr") != null;
+        bool only = new[] { "tc", "hdr", "ftr", "sdtContent" }.Contains(p.Parent.Name.LocalName) && p.Parent.Elements(W + "p").Count() == 1, ends = p.Element(W + "pPr") != null && p.Element(W + "pPr").Element(W + "sectPr") != null;
         if (only || ends) p.Elements().Where(x => x.Name != W + "pPr").Remove(); else p.Remove();
     }
     static XElement Copy(XElement x) { return x == null ? null : new XElement(x); }
@@ -182,14 +229,175 @@ static class Docx {
         }
         return r;
     }
-    static string Plain(string s) { return held.Replace(s.Replace("↵", "\n"), ""); }
+    static string Plain(string s) { return held.Replace(paged.Replace(s.Replace("↵", "\n"), m => New(m)), ""); }
     static XElement Run(XElement pr, string s) { return new XElement(W + "r", pr, Bits(s)); }
     /// 字、换行、制表各是各的写法
     static List<XElement> Bits(string s) {
         var all = new List<XElement>();
-        foreach (Match m in Regex.Matches(Pack.Clean(s), @"\n|\t|[^\n\t]+"))
-            all.Add(m.Value == "\n" ? new XElement(W + "br") : m.Value == "\t" ? new XElement(W + "tab") : new XElement(W + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), m.Value));
+        foreach (Match m in Regex.Matches(Pack.Clean(s), "[\n\t" + PageNo + PageAll + "]|[^\n\t" + PageNo + PageAll + "]+"))
+            if (m.Value[0] == PageNo || m.Value[0] == PageAll) { // 会自己变的页码：Word 打开时填上真的数
+                Func<string, XElement> mark = how => new XElement(W + "fldChar", new XAttribute(W + "fldCharType", how));
+                all.AddRange(new[] { mark("begin"), new XElement(W + "instrText", new XAttribute(XNamespace.Xml + "space", "preserve"), m.Value[0] == PageNo ? " PAGE " : " NUMPAGES "), mark("separate"), new XElement(W + "t", "1"), mark("end") });
+            } else all.Add(m.Value == "\n" ? new XElement(W + "br") : m.Value == "\t" ? new XElement(W + "tab") : new XElement(W + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), m.Value));
         return all;
+    }
+
+    // ---- 页眉页脚 ----
+    /// 一份页眉或页脚。Usual：第一节平常页用的那份，新加的也是它
+    class Edge { public string Name = "", Part = ""; public bool Foot, Usual, Fresh, Moved; public XDocument Doc; }
+    static readonly Regex edge = new Regex(@"^\s*(?<which>页眉|页脚)\s*(?<how>靠左|居中|靠右)?\s*(?:\t|[:：])\s*(?<say>.*)$"), note = new Regex(@"^\s*批注\s*\[?(?<id>\d+)\]?\s*(?:[“""「『](?<on>.+?)[”""」』])?\s*(?:\t|[:：]|\s)\s*(?<say>.*\S)\s*$");
+    static bool On(XElement x) { return x != null && !Regex.IsMatch((string)x.Attribute(W + "val") ?? "1", "^(0|false|off)$"); }
+    /// 文件分成几节，每节管自己的页眉页脚；没写的跟着上一节
+    static List<XElement> Sections(XElement body) { return body.Descendants(W + "sectPr").Where(s => s.Parent == body || s.Parent.Name == W + "pPr").ToList(); }
+    /// 看得见的那几份，一份只说一次
+    static List<Edge> Edges(Pack p, string main, XElement body) {
+        var all = new List<Edge>();
+        var set = p.To(main, "settings").Select(x => x.Value).Where(p.Has).Select(p.Xml).FirstOrDefault();
+        var parts = Sections(body);
+        bool even = set != null && On(set.Root.Element(W + "evenAndOddHeaders")), first = parts.Any(s => On(s.Element(W + "titlePg")));
+        for (int i = 0; i < parts.Count; i++) foreach (var r in parts[i].Elements().Where(r => r.Name == W + "headerReference" || r.Name == W + "footerReference").OrderBy(r => r.Name == W + "footerReference")) {
+            string type = (string)r.Attribute(W + "type") ?? "default", id = (string)r.Attribute(Pack.R + "id");
+            bool foot = r.Name == W + "footerReference";
+            string part = p.To(main, foot ? "footer" : "header").Where(x => x.Key == id).Select(x => x.Value).FirstOrDefault(p.Has);
+            if (part == null || type == "first" && !first || type == "even" && !even || all.Any(e => e.Part == part)) continue;
+            var now = new Edge { Name = (i > 0 ? "第 " + (i + 1) + " 节的" : "") + (type == "first" ? "首页" : type == "even" ? "偶数页" : "") + (foot ? "页脚" : "页眉"), Part = part, Foot = foot, Usual = i == 0 && type == "default", Doc = p.Xml(part) };
+            now.Doc.Changed += delegate { now.Moved = true; };
+            all.Add(now);
+        }
+        return all;
+    }
+    /// 写页眉、页脚。已经有的，换掉有字的那一段；没有的就加一份，每页都有
+    static bool Border(Pack pack, string main, XElement body, List<Edge> edges, bool foot, string how, string say) {
+        var e = edges.FirstOrDefault(x => x.Usual && x.Foot == foot);
+        string jc = how == "靠左" ? "left" : how == "靠右" ? "right" : "center";
+        Func<XElement> line = () => new XElement(W + "p", new XElement(W + "pPr", new XElement(W + "spacing", A("before", 0), A("after", 0)), new XElement(W + "ind", A("firstLineChars", 0), A("firstLine", 0)), V("jc", jc)), Run(new XElement(W + "rPr", V("sz", 18), V("szCs", 18)), Plain(say)));
+        if (e != null && e.Fresh) { e.Doc.Root.Add(line()); return true; } // 刚加的，又写了一行
+        if (e != null) {
+            var all = Paras(e.Doc.Root);
+            var p = all.FirstOrDefault(x => Show(Atoms(x), false).Trim().Length > 0) ?? all.FirstOrDefault();
+            if (p == null) { e.Doc.Root.Add(line()); return true; }
+            bool any = Rewrite(p, say);
+            var pr = p.Element(W + "pPr");
+            if (how.Length == 0 || pr != null && pr.Element(W + "jc") != null && (string)pr.Element(W + "jc").Attribute(W + "val") == jc) return any;
+            if (pr == null) p.AddFirst(pr = new XElement(W + "pPr"));
+            pr.Elements(W + "jc").Remove();
+            var next = pr.Elements().FirstOrDefault(x => new[] { "textDirection", "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange" }.Contains(x.Name.LocalName)); // 先后有规定
+            if (next != null) next.AddBeforeSelf(V("jc", jc)); else pr.Add(V("jc", jc));
+            return true;
+        }
+        string kind = foot ? "footer" : "header", part = Spare(pack, main, kind);
+        var root = new XElement(W + (foot ? "ftr" : "hdr"), new XAttribute(XNamespace.Xmlns + "w", W), new XAttribute(XNamespace.Xmlns + "r", Pack.R), line());
+        string id = pack.Join(main, kind, part, root, Kind + kind + "+xml");
+        var sect = Sections(body).FirstOrDefault();
+        if (sect == null) body.Add(sect = new XElement(W + "sectPr"));
+        sect.Elements(W + (kind + "Reference")).Where(r => ((string)r.Attribute(W + "type") ?? "default") == "default").Remove(); // 指着的那份已经不在了
+        if (body.GetPrefixOfNamespace(Pack.R) == null) body.Document.Root.SetAttributeValue(XNamespace.Xmlns + "r", Pack.R);
+        sect.AddFirst(new XElement(W + (kind + "Reference"), A("type", "default"), new XAttribute(Pack.R + "id", id)));
+        edges.Add(new Edge { Part = part, Foot = foot, Usual = true, Fresh = true, Moved = true, Doc = new XDocument(root) });
+        return true;
+    }
+    /// 还没人用的名字
+    static string Spare(Pack pack, string main, string kind) {
+        string at = main.Substring(0, main.LastIndexOf('/') + 1) + kind;
+        int n = 1;
+        while (pack.Has(at + n + ".xml")) n++;
+        return at + n + ".xml";
+    }
+
+    // ---- 批注 ----
+    static readonly XNamespace W14 = "http://schemas.microsoft.com/office/word/2010/wordml", W15 = "http://schemas.microsoft.com/office/word/2012/wordml";
+    /// 每条批注：对着哪一段的哪几个字，谁写的，说了什么
+    static void Told(Pack p, string main, XElement body, Dictionary<XElement, int> ids, bool marks, StringBuilder o) {
+        var x = p.To(main, "comments").Select(c => c.Value).Where(p.Has).Select(p.Xml).FirstOrDefault();
+        if (x == null) return;
+        var more = p.To(main, "commentsExtended").Select(c => c.Value).Where(p.Has).Select(p.Xml).FirstOrDefault();
+        var tied = more == null ? new Dictionary<string, XElement>() : more.Root.Elements(W15 + "commentEx").GroupBy(c => (string)c.Attribute(W15 + "paraId") ?? "").ToDictionary(g => g.Key, g => g.First()); // 是不是回复、解决了没有，另写在一份里
+        var at = new Dictionary<string, XElement>();
+        var said = new Dictionary<string, StringBuilder>();
+        var open = new List<string>();
+        foreach (var e in body.Descendants()) {
+            string id = (string)e.Attribute(W + "id") ?? "";
+            if (e.Name == W + "p") { foreach (string s in open.Where(s => !at.ContainsKey(s))) at[s] = e; }
+            else if (e.Name == W + "commentRangeStart") {
+                var on = e.Ancestors(W + "p").FirstOrDefault();
+                if (on != null) at[id] = on;
+                said[id] = new StringBuilder();
+                open.Add(id);
+            } else if (e.Name == W + "commentRangeEnd") open.Remove(id);
+            else if (e.Name == W + "commentReference") { if (!at.ContainsKey(id)) at[id] = e.Ancestors(W + "p").FirstOrDefault(); }
+            else if (e.Name == W + "t") foreach (string s in open) if (said[s].Length < 40) said[s].Append(e.Value);
+        }
+        var all = new StringBuilder();
+        foreach (var c in x.Root.Elements(W + "comment")) {
+            string id = (string)c.Attribute(W + "id") ?? "", who = (string)c.Attribute(W + "author") ?? "", say = string.Join("\n", c.Descendants(W + "p").Select(q => Show(Atoms(q), false))).Trim();
+            XElement on, tie = null;
+            if (!at.TryGetValue(id, out on) || on == null || !ids.ContainsKey(on) || say.Length == 0) continue; // 正文里已经没有它了
+            foreach (var q in c.Descendants(W + "p")) if (tie == null) tied.TryGetValue((string)q.Attribute(W14 + "paraId") ?? "", out tie);
+            string words = said.ContainsKey(id) ? said[id].ToString().Trim() : "";
+            if (words.Length > 30) words = words.Substring(0, 30) + "…";
+            all.Append((marks ? "[" + ids[on] + "] " : "- ") + (who.Length > 0 ? who : "有人") + (tie != null && tie.Attribute(W15 + "paraIdParent") != null ? "回复" : words.Length > 0 ? "对着“" + words + "”说" : "说") + "：" + say.Replace("\n", marks ? "↵" : " ") + (tie != null && Regex.IsMatch((string)tie.Attribute(W15 + "done") ?? "", "^(1|true)$") ? "（已解决）" : "") + "\n");
+        }
+        if (all.Length > 0) o.Append((marks ? "" : "\n") + "（批注" + (marks ? "，前面是它对着第几段" : "") + "）\n" + all);
+    }
+    /// 往文件里加批注
+    class Notes {
+        readonly Pack pack;
+        readonly string main, part;
+        readonly XDocument all;
+        int last;
+        public Notes(Pack p, string m, XDocument doc) {
+            pack = p;
+            main = m;
+            part = p.To(m, "comments").Select(x => x.Value).FirstOrDefault(p.Has) ?? "";
+            all = part.Length > 0 ? p.Xml(part) : new XDocument(new XElement(W + "comments", new XAttribute(XNamespace.Xmlns + "w", W)));
+            last = all.Root.Elements(W + "comment").Concat(doc.Descendants().Where(x => x.Name == W + "commentRangeStart" || x.Name == W + "commentReference")).Select(x => { int n; return int.TryParse((string)x.Attribute(W + "id"), out n) ? n : -1; }).DefaultIfEmpty(-1).Max();
+        }
+        /// on：只对着这几个字；空着，或者找不到，就对着整段
+        public void Add(XElement p, string on, string say) {
+            string id = (++last).ToString(), text = string.Join("", Atoms(p).Select(a => a.Text));
+            all.Root.Add(new XElement(W + "comment", A("id", id), A("author", "Asking"), A("date", DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss") + "Z"), A("initials", "A"), say.Replace("↵", "\n").Split('\n').Select(s => new XElement(W + "p", Docx.Run(null, s)))));
+            XElement start = new XElement(W + "commentRangeStart", A("id", id)), end = new XElement(W + "commentRangeEnd", A("id", id)), mark = new XElement(W + "r", new XElement(W + "commentReference", A("id", id)));
+            int at = on.Length > 0 ? text.IndexOf(on.Replace("↵", "\n"), StringComparison.Ordinal) : -1;
+            if (at >= 0 && Slit(p, at + on.Length) && Slit(p, at)) {
+                Piece(p, at).AddBeforeSelf(start);
+                Piece(p, at + on.Length - 1).AddAfterSelf(end, mark);
+                return;
+            }
+            var pr = p.Element(W + "pPr");
+            if (pr != null) pr.AddAfterSelf(start); else p.AddFirst(start);
+            p.Add(end, mark);
+        }
+        public void Save() { if (part.Length > 0) pack.Put(part, all); else pack.Join(main, "comments", pack.Has(main.Substring(0, main.LastIndexOf('/') + 1) + "comments.xml") ? Spare(pack, main, "comments") : main.Substring(0, main.LastIndexOf('/') + 1) + "comments.xml", all.Root, Kind + "comments+xml"); }
+        /// 第 at 个字在哪一截里
+        static Atom Spot(XElement p, int at, out int from) {
+            from = 0;
+            foreach (var a in Atoms(p)) { if (at < from + a.Text.Length) return a; from += a.Text.Length; }
+            return null;
+        }
+        static XElement Piece(XElement p, int at) { int from; return Spot(p, at, out from).At.Parent; }
+        /// 在第 at 个字前面分开，前后各是一截，样子一样。分不了返回 false
+        static bool Slit(XElement p, int at) {
+            int from;
+            var a = Spot(p, at, out from);
+            if (a == null) return true; // 正好是末尾
+            var e = a.At;
+            var r = e.Parent;
+            if (r.Name != W + "r") return false;
+            if (at > from) {
+                if (e.Name != W + "t") return false;
+                var rest = new XElement(W + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), a.Text.Substring(at - from));
+                e.Value = a.Text.Substring(0, at - from);
+                e.SetAttributeValue(XNamespace.Xml + "space", "preserve");
+                e.AddAfterSelf(rest);
+                e = rest;
+            }
+            if (!e.ElementsBeforeSelf().Any(x => x.Name != W + "rPr")) return true;
+            var move = new[] { e }.Concat(e.ElementsAfterSelf()).ToList();
+            var tail = new XElement(W + "r", Copy(r.Element(W + "rPr")));
+            foreach (var x in move) { x.Remove(); tail.Add(x); }
+            r.AddAfterSelf(tail);
+            return true;
+        }
     }
 
     /// 换成新的字，没变的字保持原来的样子（加粗、颜色、字号），图和公式留在原处。真的变了才返回 true
@@ -197,6 +405,8 @@ static class Docx {
         var atoms = Atoms(p);
         string old = string.Join("", atoms.Select(a => a.Text)), now = Pack.Clean(say.Replace("↵", "\n"));
         now = held.Replace(now, m => { int k = int.Parse(m.Groups[2].Value) - 1; return k >= 0 && k < 1000 && atoms.Any(a => a.Fixed == First + k) ? ((char)(First + k)).ToString() : ""; });
+        var left = atoms.Where(a => a.Page.Length > 0).ToList(); // 原来就有的页码留着，多写的才是新加
+        now = paged.Replace(now, m => { var a = left.FirstOrDefault(x => x.Page == m.Groups[1].Value); left.Remove(a); return a == null ? New(m) : a.Text; });
         if (old.TrimEnd() == now.TrimEnd()) return false;
         int a0 = 0, b0 = 0; // 前后一样的先放一边
         while (a0 < old.Length && a0 < now.Length && old[a0] == now[a0]) a0++;
@@ -208,7 +418,8 @@ static class Docx {
         for (int i = 0; i < atoms.Count; i++) for (int k = 0; k < atoms[i].Text.Length; k++) where.Add(new KeyValuePair<int, int>(i, k));
         var cut = new HashSet<int>();                                   // 要去掉的字
         var add = new Dictionary<int, SortedDictionary<int, string>>(); // 哪一截的哪个位置，要加什么
-        string lone = "";                                               // 没有一截字能放的
+        var beside = new Dictionary<int, string[]>();                   // 旁边没有字，只挨着图、公式、页码的：写在它前面、后面
+        string lone = "";                                               // 什么都没挨着的
         int o = a0, n = a0, end = old.Length - b0, last = now.Length - b0;
         while (o < end || n < last) {
             int from = o, to = n;
@@ -219,7 +430,11 @@ static class Docx {
                 int at = Enumerable.Range(from, o - from).Where(i => Soft(atoms[where[i].Key])).GroupBy(i => where[i].Key).OrderByDescending(g => g.Count()).Select(g => g.First()).DefaultIfEmpty(-1).First(), extra = 0;
                 if (at < 0 && from > 0 && Soft(atoms[where[from - 1].Key])) { at = from - 1; extra = 1; }
                 if (at < 0 && o < old.Length && Soft(atoms[where[o].Key])) at = o;
-                if (at < 0) lone += more;
+                if (at < 0 && (o < old.Length || from > 0)) {
+                    int by = where[o < old.Length ? o : from - 1].Key;
+                    if (!beside.ContainsKey(by)) beside[by] = new[] { "", "" };
+                    beside[by][o < old.Length ? 0 : 1] += more;
+                } else if (at < 0) lone += more;
                 else {
                     SortedDictionary<int, string> spots;
                     if (!add.TryGetValue(where[at].Key, out spots)) add[where[at].Key] = spots = new SortedDictionary<int, string>();
@@ -231,7 +446,7 @@ static class Docx {
             n = until;
             if (o < end) { o++; n++; } // 对上的这个字留着
         }
-        var look = lone.Length > 0 ? Look(p) : null;
+        var look = lone.Length + beside.Count > 0 ? Look(p) : null;
         int c = 0;
         for (int i = 0; i < atoms.Count; i++) {
             var x = atoms[i];
@@ -244,11 +459,21 @@ static class Docx {
                 if (spots != null && spots.TryGetValue(k, out more)) s.Append(more);
                 if (k < x.Text.Length) { if (cut.Contains(c)) same = false; else s.Append(x.Text[k]); c++; }
             }
+            if (beside.ContainsKey(i)) for (int k = 0; k < 2; k++) if (beside[i][k].Length > 0) Beside(x, beside[i][k], k == 1, look);
+            if (!same && x.All != null) foreach (var y in x.All) y.Remove(); // 页码能去掉，图和公式不能
             if (same || x.Fixed != 0) continue;
             if (Soft(x)) x.At.ReplaceWith(Bits(s.ToString())); else x.At.Remove(); // 去掉的换行、制表
         }
         if (lone.Length > 0) p.Add(Run(look, lone));
         return true;
+    }
+    /// 紧挨着动不了的东西写字。页码旁边的，样子跟着页码
+    static void Beside(Atom a, string s, bool after, XElement look) {
+        var x = a.All == null ? a.At : after ? a.All.Last(e => e.Name == W + "fldChar" || e.Name == W + "fldSimple") : a.All[0];
+        bool same = (a.All != null || a.Fixed == 0) && x.Parent.Name == W + "r";
+        if (!same) x = x.Ancestors(W + "r").FirstOrDefault() ?? (x.Parent.Name == M + "oMathPara" ? x.Parent : x);
+        object more = same ? (object)Bits(s) : Run(Copy(look), s);
+        if (after) x.AddAfterSelf(more); else x.AddBeforeSelf(more);
     }
     static bool Soft(Atom a) { return a.Fixed == 0 && a.At.Name == W + "t"; }
     /// 旧的每个字，对着新的第几个字；没有对上的是 -1。改得太多就不一个个对，只对图和公式
@@ -276,6 +501,12 @@ static class Docx {
     static XElement V(string name, object val) { return new XElement(W + name, new XAttribute(W + "val", val)); }
     static XAttribute A(string name, object val) { return new XAttribute(W + name, val); }
     public static void Create(string md, string to) {
+        var lines = md.Replace("\r", "").TrimStart('\uFEFF').Split('\n').ToLookup(s => Regex.IsMatch(s, @"^\s*页[眉脚]\s*(靠左|居中|靠右)?\s*\t"));
+        if (lines[true].Any()) { // 先做好，再加页眉页脚
+            Create(string.Join("\n", lines[false]), to);
+            Change(to, string.Join("\n", lines[true]), to);
+            return;
+        }
         const string main = "word/document.xml";
         var p = Pack.New(main, Kind + "document.main+xml");
         var body = E("body");

@@ -83,11 +83,13 @@ class Xlsx {
     readonly XDocument book;
     readonly List<Tab> tabs = new List<Tab>();
     readonly List<string> words = new List<string>();                                // 公用的文字
+    readonly List<XElement> says = new List<XElement>();                             // 公用的文字，连着每一截的样子
     readonly List<string> looks = new List<string>();                                // 每种样式怎么显示数字
     readonly Dictionary<string, int> dressed = new Dictionary<string, int>();        // 新加的样式
     readonly string stylePart;
     readonly XDocument styles;
     readonly bool from1904;
+    bool moved; // 格子里的内容变了，不只是颜色
 
     Xlsx(string path) {
         pack = Pack.Open(path);
@@ -107,7 +109,8 @@ class Xlsx {
             tabs.Add(t);
         }
         if (tabs.Count == 0) throw new UserError("“" + name + "”里面没有表。");
-        foreach (var x in pack.To(main, "sharedStrings").Take(1)) if (pack.Has(x.Value)) words.AddRange(pack.Xml(x.Value).Root.Elements(S + "si").Select(Say));
+        foreach (var x in pack.To(main, "sharedStrings").Take(1)) if (pack.Has(x.Value)) says.AddRange(pack.Xml(x.Value).Root.Elements(S + "si"));
+        words.AddRange(says.Select(Say));
         stylePart = pack.To(main, "styles").Select(x => x.Value).FirstOrDefault(pack.Has) ?? "";
         styles = stylePart.Length > 0 ? pack.Xml(stylePart) : null;
         if (styles == null) return;
@@ -162,8 +165,8 @@ class Xlsx {
         }
         return look.Contains("%") ? Cell.Shown(Math.Round(d * 100, 8).ToString("0.########", CultureInfo.InvariantCulture), look) + "%" : Cell.Shown(d.ToString("G15", CultureInfo.InvariantCulture), look);
     }
-    /// 每张表一段：第一行是列的字母，每行前面是行号，用制表符隔开。most：最多多少个字
-    public static string Read(string path, int most, out bool cut) {
+    /// 每张表一段：第一行是列的字母，每行前面是行号，用制表符隔开。most：最多多少个字；looks：后面再写上哪些格子有颜色、加粗
+    public static string Read(string path, int most, out bool cut, bool looks = false) {
         var x = new Xlsx(path);
         var o = new StringBuilder();
         cut = false;
@@ -175,6 +178,7 @@ class Xlsx {
                 if (o.Length > most) { cut = true; o.Append("（后面还有，太长没写）\n"); break; }
                 o.Append(r.Key + "\t" + string.Join("\t", Enumerable.Range(1, r.Value.Keys.Last()).Select(c => r.Value.ContainsKey(c) ? r.Value[c] : "")) + "\n");
             }
+            if (looks && !cut) o.Append(x.Dyed(t));
             o.Append("\n");
             if (cut) break;
         }
@@ -208,13 +212,15 @@ class Xlsx {
             if (raw.Trim().Length == 0 || raw.TrimStart().StartsWith("```")) continue;
             string s = raw.TrimStart();
             if (s[0] == '+' && !s.Contains("\t")) { if (x.Find(s.Substring(1).Trim()) == null) { x.Add(s.Substring(1).Trim()); n++; } continue; }
+            if (Regex.IsMatch(s, @"^样子\s*\t")) { if (x.Dye(raw, s.Substring(s.IndexOf('\t') + 1))) n++; continue; }
             int at = raw.IndexOf('\t');
             var m = spot.Match(at < 0 ? raw : raw.Substring(0, at));
+            if (!m.Success && at > 0 && patch.IsMatch(raw.Substring(0, at)) && Wish(raw.Substring(at + 1)) != null) { if (x.Dye(raw, raw)) n++; continue; } // 一整片、整列的，漏写了“样子”也认
             int row = m.Success ? int.Parse(m.Groups["row"].Value) : 0, col = m.Success ? Cell.Col(m.Groups["col"].Value) : 0;
             string tab = m.Groups["tab"].Value.Trim().Trim('\'').Replace("''", "'");
             var t = tab.Length > 0 ? x.Find(tab) : x.tabs.Count == 1 ? x.tabs[0] : null;
             if (t == null || at < 0 || row < 1 || row > Rows || col < 1 || col > Cols) throw new UserError("助手写的改动看不懂：“" + Want.Short(raw, 40) + "”，原文件没有动");
-            if (x.Set(t, row, col, raw.Substring(at + 1).Replace("↵", "\n"))) n++;
+            if (x.Set(t, row, col, raw.Substring(at + 1).Replace("↵", "\n"))) { n++; x.moved = true; }
         }
         if (n == 0) return 0;
         x.Settle();
@@ -282,18 +288,19 @@ class Xlsx {
         if (x.styles != null) c.SetAttributeValue("s", x.Dress((int?)c.Attribute("s") ?? 0, v.Look));
     }
     /// 在正确的位置加一格。样子照上面那格，免得接着写的行和前面的不一样；上面是表头就不照
-    XElement Make(Tab t, int row, int col) {
+    XElement Make(Tab t, int row, int col, bool blank = false) {
         XElement r;
         if (!t.Rows.TryGetValue(row, out r)) {
             r = new XElement(S + "row", new XAttribute("r", row));
-            var next = t.Data.Elements(S + "row").FirstOrDefault(y => (int)y.Attribute("r") > row);
+            var end = t.Data.LastNode as XElement; // 多半是接在最后，先看一眼，不用从头找
+            var next = end != null && (int?)end.Attribute("r") < row ? null : t.Data.Elements(S + "row").FirstOrDefault(y => (int)y.Attribute("r") > row);
             if (next != null) next.AddBeforeSelf(r); else t.Data.Add(r);
             t.Rows[row] = r;
         }
         r.Attributes("spans").Remove();
         t.Doc.Root.Elements(S + "dimension").Remove();
         var c = new XElement(S + "c", new XAttribute("r", Cell.Col(col) + row));
-        var up = Find(t, row - 1, col);
+        var up = blank ? null : Find(t, row - 1, col);
         if (up != null && up.Attribute("s") != null && Find(t, row - 2, col) != null) c.SetAttributeValue("s", (string)up.Attribute("s"));
         var right = r.Elements(S + "c").FirstOrDefault(y => Cell.Col(Regex.Match((string)y.Attribute("r"), "^[A-Z]+").Value) > col);
         if (right != null) right.AddBeforeSelf(c); else { var last = r.Elements(S + "c").LastOrDefault(); if (last != null) last.AddAfterSelf(c); else r.AddFirst(c); }
@@ -323,6 +330,190 @@ class Xlsx {
         forms.SetAttributeValue("count", n);
         looks.Add(look);
         return dressed[like + " " + look] = n - 1;
+    }
+
+    // ---- 颜色和加粗 ----
+    /// 要换成什么样子：null 是不动，空的是去掉
+    class Skin { public string Fill, Ink; public bool? Bold; }
+    static readonly Regex patch = new Regex(@"^\s*(?:(?<tab>.+)[!！])?\$?(?<c1>[A-Za-z]{1,3})?\$?(?<r1>\d{1,7})?(?:\s*(?<to>[:：])\s*\$?(?<c2>[A-Za-z]{1,3})?\$?(?<r2>\d{1,7})?)?\s*$"),
+        want = new Regex(@"^(?:(?:(?<fill>底色|背景色?|填充色?)|字色|字体颜色|文字颜色)\s*[:：=]?\s*#?(?<to>\S+)|(?<no>不|取消|去掉)?加粗)$");
+    static readonly Dictionary<string, string> paints = "无= 没有= 默认= 自动= 红=FF0000 橙=FFC000 黄=FFFF00 绿=00B050 蓝=0070C0 紫=7030A0 灰=D9D9D9 黑=000000 白=FFFFFF 浅红=FFC7CE 粉=FFC7CE 浅橙=FCE4D6 浅黄=FFF2CC 浅绿=E2EFDA 浅蓝=DDEBF7 浅紫=E4DFEC 浅灰=F2F2F2".Split(' ').ToDictionary(s => s.Split('=')[0], s => s.Split('=')[1]);
+    static Skin Wish(string say) {
+        var k = new Skin();
+        foreach (string s in Regex.Split(say, @"[\t;；,，、]").Select(s => s.Trim()).Where(s => s.Length > 0)) {
+            var m = want.Match(s);
+            if (!m.Success) return null;
+            if (!m.Groups["to"].Success) { k.Bold = !m.Groups["no"].Success; continue; }
+            string to = m.Groups["to"].Value.ToUpperInvariant(), named;
+            if (paints.TryGetValue(to.Length > 1 ? to.TrimEnd('色') : to, out named)) to = named;
+            else if (Regex.IsMatch(to, "^([0-9A-F]{2})?[0-9A-F]{6}$")) to = to.Substring(to.Length - 6);
+            else return null;
+            if (m.Groups["fill"].Success) k.Fill = to; else k.Ink = to;
+        }
+        return k.Fill == null && k.Ink == null && k.Bold == null ? null : k;
+    }
+    /// 有东西的到第几行、第几列
+    static int[] End(Tab t) {
+        var all = t.Data.Elements(S + "row").Elements(S + "c").Select(c => Area((string)c.Attribute("r"))).ToList();
+        return new[] { all.Count == 0 ? 0 : all.Max(a => a[1]), all.Count == 0 ? 0 : all.Max(a => a[0]) };
+    }
+    /// 一片格子换颜色、加粗，内容不动。真的变了才返回 true
+    bool Dye(string raw, string order) {
+        int cut = order.IndexOf('\t');
+        var m = patch.Match(cut < 0 ? order : order.Substring(0, cut));
+        var k = cut < 0 ? null : Wish(order.Substring(cut + 1));
+        string tab = m.Groups["tab"].Value.Trim().Trim('\'').Replace("''", "'");
+        var t = tab.Length > 0 ? Find(tab) : tabs.Count == 1 ? tabs[0] : null;
+        Func<string, bool> has = g => m.Groups[g].Success;
+        bool cols = has("c1") && has("c2") && !has("r1") && !has("r2"), rows = has("r1") && has("r2") && !has("c1") && !has("c2"), some = has("c1") && has("r1") && has("c2") == has("r2") && has("to") == has("c2");
+        if (!m.Success || t == null || k == null || !cols && !rows && !some) throw new UserError("助手写的改动看不懂：“" + Want.Short(raw, 40) + "”，原文件没有动");
+        if (styles == null || new[] { "fonts", "fills", "cellXfs" }.Any(n => styles.Root.Element(S + n) == null)) throw new UserError("这个 Excel 文件里没有存样式，改不了颜色。先在 Excel 里另存一份再试，原文件没有动");
+        var end = cols || rows ? End(t) : null; // 整行整列的，到有东西的地方为止
+        Func<string, int> col = g => Cell.Col(m.Groups[g].Value), row = g => int.Parse(m.Groups[g].Value);
+        int x1 = rows ? 1 : col("c1"), x2 = rows ? end[1] : has("c2") ? col("c2") : x1, y1 = cols ? 1 : row("r1"), y2 = cols ? end[0] : has("r2") ? row("r2") : y1;
+        if (!rows && x1 > x2) { int z = x1; x1 = x2; x2 = z; }
+        if (!cols && y1 > y2) { int z = y1; y1 = y2; y2 = z; }
+        if (x1 < 1 || y1 < 1 || x2 > Cols || y2 > Rows) throw new UserError("助手写的改动看不懂：“" + Want.Short(raw, 40) + "”，原文件没有动");
+        if ((long)(x2 - x1 + 1) * (y2 - y1 + 1) > 100000) throw new UserError("一次要换颜色的格子太多了，原文件没有动。说小一点的范围再试");
+        var areas = t.Doc.Root.Elements(S + "mergeCells").Elements(S + "mergeCell").Select(a => Area((string)a.Attribute("ref"))).Where(a => a[0] <= x2 && a[2] >= x1 && a[1] <= y2 && a[3] >= y1).ToList();
+        areas.Add(new[] { x1, y1, x2, y2 }); // 碰到合并的格子，整个一起换
+        bool any = false;
+        var done = new HashSet<long>();
+        foreach (var a in areas) for (int y = a[1]; y <= a[3]; y++) for (int x = a[0]; x <= a[2]; x++) if (done.Add((long)y * Cols + x - 1)) any |= Dye(t, y, x, k);
+        return any;
+    }
+    bool Dye(Tab t, int row, int col, Skin k) {
+        var c = Find(t, row, col);
+        int was = c != null ? (int?)c.Attribute("s") ?? 0 : Blank(t, row, col), now = Paint(was, k);
+        bool any = now != was;
+        if (any) { if (c == null) c = Make(t, row, col, true); c.SetAttributeValue("s", now); }
+        if (c == null || k.Ink == null && k.Bold == null) return any;
+        // 一格里的字分成几截、各有各的样子：每一截都要换，不然看不出来
+        int i;
+        string kind = (string)c.Attribute("t");
+        var say = kind == "inlineStr" ? c.Element(S + "is") : kind == "s" && c.Element(S + "v") != null && int.TryParse(c.Element(S + "v").Value, out i) && i >= 0 && i < says.Count ? says[i] : null;
+        if (say == null || !say.Elements(S + "r").Elements(S + "rPr").Any()) return any;
+        var own = new XElement(S + "is", say.Elements());
+        foreach (var pr in own.Elements(S + "r").Elements(S + "rPr")) Dip(pr, k);
+        if (XNode.DeepEquals(own, new XElement(S + "is", say.Elements()))) return any;
+        c.Elements().Where(e => e.Name == S + "v" || e.Name == S + "is").Remove();
+        c.SetAttributeValue("t", "inlineStr");
+        c.AddFirst(own);
+        return true;
+    }
+    /// 还没有这一格时，它的样子跟着整行、整列
+    static int Blank(Tab t, int row, int col) {
+        XElement r;
+        if (t.Rows.TryGetValue(row, out r) && r.Attribute("s") != null && Regex.IsMatch((string)r.Attribute("customFormat") ?? "", "^(1|true)$")) return (int)r.Attribute("s");
+        var c = t.Doc.Root.Elements(S + "cols").Elements(S + "col").FirstOrDefault(x => (int)x.Attribute("min") <= col && (int)x.Attribute("max") >= col);
+        return c == null ? 0 : (int?)c.Attribute("style") ?? 0;
+    }
+    /// 照着一种样式换颜色、加粗，别的（边框、对齐、数字的显示）都留着。返回新的编号，没变就是原来的
+    int Paint(int like, Skin k) {
+        string key = like + "|" + (k.Fill ?? "-") + "|" + (k.Ink ?? "-") + "|" + k.Bold;
+        int had;
+        if (dressed.TryGetValue(key, out had)) return had;
+        var forms = Forms;
+        var x = new XElement(forms.Elements(S + "xf").ElementAtOrDefault(like) ?? new XElement(S + "xf", new XAttribute("numFmtId", 0)));
+        int fill = (int?)x.Attribute("fillId") ?? 0, font = (int?)x.Attribute("fontId") ?? 0, fill2 = fill, font2 = font;
+        if (k.Fill != null) fill2 = k.Fill.Length == 0 ? 0 : Keep("fills", new XElement(S + "fill", new XElement(S + "patternFill", new XAttribute("patternType", "solid"), new XElement(S + "fgColor", new XAttribute("rgb", "FF" + k.Fill)), new XElement(S + "bgColor", new XAttribute("indexed", 64)))));
+        if (k.Ink != null || k.Bold != null) {
+            var f = new XElement(styles.Root.Element(S + "fonts").Elements(S + "font").ElementAtOrDefault(font) ?? new XElement(S + "font"));
+            Dip(f, k);
+            font2 = Keep("fonts", f);
+        }
+        if (fill2 == fill && font2 == font) return dressed[key] = like;
+        if (fill2 != fill) { x.SetAttributeValue("fillId", fill2); x.SetAttributeValue("applyFill", 1); }
+        if (font2 != font) { x.SetAttributeValue("fontId", font2); x.SetAttributeValue("applyFont", 1); }
+        forms.Add(x);
+        int n = forms.Elements(S + "xf").Count();
+        forms.SetAttributeValue("count", n);
+        looks.Add(like >= 0 && like < looks.Count ? looks[like] : "");
+        return dressed[key] = n - 1;
+    }
+    /// 有一模一样的就用原来的，没有才加一个
+    int Keep(string box, XElement x) {
+        var all = styles.Root.Element(S + box);
+        if (box == "fills") while (all.Elements().Count() < 2) all.Add(new XElement(S + "fill", new XElement(S + "patternFill", new XAttribute("patternType", all.HasElements ? "gray125" : "none")))); // 前两个是 Excel 自己留着用的
+        int at = all.Elements(x.Name).ToList().FindIndex(y => XNode.DeepEquals(x, y));
+        if (at >= 0) return at;
+        all.Add(x);
+        int n = all.Elements(x.Name).Count();
+        all.SetAttributeValue("count", n);
+        return n - 1;
+    }
+    static readonly string[] early = { "b", "i", "strike", "condense", "extend", "outline", "shadow", "u", "vertAlign", "sz" }; // 颜色要排在这几样后面
+    static void Dip(XElement f, Skin k) {
+        if (k.Bold != null) { f.Elements(S + "b").Remove(); if (k.Bold == true) f.AddFirst(new XElement(S + "b")); }
+        if (k.Ink == null) return;
+        f.Elements(S + "color").Remove();
+        if (k.Ink.Length == 0) return;
+        var ink = new XElement(S + "color", new XAttribute("rgb", "FF" + k.Ink));
+        var at = f.Elements().LastOrDefault(e => early.Contains(e.Name.LocalName));
+        if (at != null) at.AddAfterSelf(ink); else f.AddFirst(ink);
+    }
+
+    // ---- 读颜色 ----
+    readonly Dictionary<int, string> seen = new Dictionary<int, string>();
+    List<string> theme; // 主题里的十二种颜色
+    /// 一种样式的底色、字色、加粗，写成改动里的那种说法。平常的就是空的
+    string Shade(int id) {
+        string s;
+        if (seen.TryGetValue(id, out s)) return s;
+        s = "";
+        var x = styles == null ? null : Forms.Elements(S + "xf").ElementAtOrDefault(id);
+        if (x != null) {
+            var fill = styles.Root.Elements(S + "fills").Elements(S + "fill").ElementAtOrDefault((int?)x.Attribute("fillId") ?? 0);
+            var font = styles.Root.Elements(S + "fonts").Elements(S + "font").ElementAtOrDefault((int?)x.Attribute("fontId") ?? 0);
+            var solid = fill == null ? null : fill.Element(S + "patternFill");
+            string back = solid != null && (string)solid.Attribute("patternType") == "solid" ? Color(solid.Element(S + "fgColor")) : "", ink = font == null ? "" : Color(font.Element(S + "color"));
+            var bold = font == null ? null : font.Element(S + "b");
+            s = (back.Length > 0 ? "\t底色 " + back : "") + (ink.Length > 0 && ink != "000000" ? "\t字色 " + ink : "") + (bold != null && !Regex.IsMatch((string)bold.Attribute("val") ?? "1", "^(0|false)$") ? "\t加粗" : "");
+        }
+        return seen[id] = s;
+    }
+    static readonly string[] basic = { "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF" };
+    string Color(XElement e) {
+        if (e == null) return "";
+        string rgb = (string)e.Attribute("rgb");
+        int? of = (int?)e.Attribute("theme"), old = (int?)e.Attribute("indexed");
+        if (rgb != null && rgb.Length >= 6) return rgb.Substring(rgb.Length - 6).ToUpperInvariant();
+        if (old != null) return old < 16 ? basic[old.Value % 8] : "";
+        if (of == null) return "";
+        if (theme == null) {
+            var part = pack.To(main, "theme").Select(p => p.Value).FirstOrDefault(pack.Has);
+            theme = part == null ? new List<string>() : pack.Xml(part).Descendants().Where(d => d.Name.LocalName == "clrScheme").Take(1).Elements().Select(d => d.Elements().Select(c => (string)c.Attribute("lastClr") ?? (string)c.Attribute("val") ?? "").FirstOrDefault() ?? "").ToList();
+        }
+        int at = of < 4 ? of.Value ^ 1 : of.Value; // 前四个在两处的先后是反的
+        if (at >= theme.Count || !Regex.IsMatch(theme[at], "^[0-9A-Fa-f]{6}$")) return "";
+        double tint = (double?)e.Attribute("tint") ?? 0; // 调浅、调深，算个差不多
+        return string.Join("", Enumerable.Range(0, 3).Select(i => { double v = Convert.ToInt32(theme[at].Substring(i * 2, 2), 16); return ((int)Math.Round(tint > 0 ? v + (255 - v) * tint : v * (1 + tint))).ToString("X2"); }));
+    }
+    /// 哪些格子有颜色、加粗。挨着的、一样的合成一片
+    string Dyed(Tab t) {
+        var done = new List<KeyValuePair<int[], string>>();
+        var open = new Dictionary<string, int[]>(); // 上一行到这里还能往下接的
+        int last = 0;
+        foreach (var r in t.Rows.OrderBy(r => r.Key)) {
+            var row = new List<KeyValuePair<int[], string>>();
+            foreach (var c in r.Value.Elements(S + "c")) {
+                string s = Shade((int?)c.Attribute("s") ?? 0);
+                int col = Area((string)c.Attribute("r"))[0];
+                if (s.Length == 0) continue;
+                if (row.Count > 0 && row[row.Count - 1].Value == s && row[row.Count - 1].Key[2] == col - 1) row[row.Count - 1].Key[2] = col;
+                else row.Add(new KeyValuePair<int[], string>(new[] { col, r.Key, col, r.Key }, s));
+            }
+            var next = new Dictionary<string, int[]>();
+            foreach (var x in row) {
+                string key = x.Key[0] + ":" + x.Key[2] + x.Value;
+                int[] up;
+                if (last == r.Key - 1 && open.TryGetValue(key, out up)) { up[3] = r.Key; next[key] = up; } else { done.Add(x); next[key] = x.Key; }
+            }
+            open = next;
+            last = r.Key;
+            if (done.Count > 200) break;
+        }
+        return done.Count == 0 ? "" : "（有颜色、加粗的格子，没列的就是平常的样子）\n" + string.Join("", done.Take(200).Select(x => Cell.Col(x.Key[0]) + x.Key[1] + (x.Key[0] == x.Key[2] && x.Key[1] == x.Key[3] ? "" : ":" + Cell.Col(x.Key[2]) + x.Key[3]) + x.Value + "\n")) + (done.Count > 200 ? "（后面还有，太多没写）\n" : "");
     }
 
     // ---- “表格”的表头 ----
@@ -371,11 +562,12 @@ class Xlsx {
         foreach (var t in tabs) {
             Whole(t);
             // 算好的旧结果去掉：数字改了，留着就是错的。打开时 Excel 会重新算
-            foreach (var c in t.Data.Descendants(S + "c").Where(c => c.Element(S + "f") != null).ToList()) { c.Elements(S + "v").Remove(); c.Attributes("t").Remove(); }
+            if (moved) foreach (var c in t.Data.Descendants(S + "c").Where(c => c.Element(S + "f") != null).ToList()) { c.Elements(S + "v").Remove(); c.Attributes("t").Remove(); }
             pack.Put(t.Part, t.Doc);
         }
         foreach (var x in tables) if (x.Value != null) pack.Put(x.Key, x.Value);
         if (styles != null) pack.Put(stylePart, styles);
+        if (!moved) { pack.Put(main, book); return; }
         foreach (var x in pack.To(main, "calcChain")) pack.Cut(main, x.Value); // 计算的先后，Excel 会自己重写
         var calc = book.Root.Element(S + "calcPr");
         if (calc == null) {
@@ -452,6 +644,13 @@ class Xlsx {
         return all;
     }
     public static void Create(string text, string to) {
+        var lines = text.Replace("\r", "").Split('\n').ToLookup(s => Regex.IsMatch(s, @"^\s*样子\s*\t"));
+        if (lines[true].Any()) { // 先做好，再上颜色
+            Create(string.Join("\n", lines[false]), to);
+            bool one = new Xlsx(to).tabs.Count == 1; // 只有一张表，名字写错了也是它
+            Change(to, string.Join("\n", lines[true].Select(s => one ? Regex.Replace(s, @"\t[^\t]*[!！]", "\t") : s)), to);
+            return;
+        }
         var all = Sheets(text);
         if (all.Count == 0) throw new UserError("助手写的表是空的");
         const string main = "xl/workbook.xml";

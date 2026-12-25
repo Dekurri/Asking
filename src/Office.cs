@@ -82,7 +82,7 @@ static class Office {
         });
     }
     /// 带着编号的原文，好说清要改哪里
-    public static string Marked(string path) { bool cut; return Try(path, () => End(path) == ".docx" ? Docx.Read(path, true) : Xlsx.Read(path, 2000000, out cut)); }
+    public static string Marked(string path) { bool cut; return Try(path, () => End(path) == ".docx" ? Docx.Read(path, true) : Xlsx.Read(path, 2000000, out cut, true)); }
 
     /// 照草稿从头做一份。先在 room 里做好、打开看过没问题，再放过去。返回里面有多少东西
     public static string Create(string draft, string to, string room) {
@@ -117,7 +117,7 @@ static class Office {
     }
     static string Brief(string path) {
         if (End(path) == ".xlsx") return Xlsx.Brief(path);
-        if (End(path) == ".docx") return "全文 " + Docx.Read(path, false).Count(c => !char.IsWhiteSpace(c)) + " 个字";
+        if (End(path) == ".docx") return "全文 " + Docx.Read(path, false, false).Count(c => !char.IsWhiteSpace(c)) + " 个字";
         int n;
         Pdf.Pages(path, 0, 1, out n);
         return "一共 " + n + " 页";
@@ -284,6 +284,7 @@ class Desk {
         foreach (var l in lots.Where(l => l.Job == j)) o.Append("   要做成 Word、Excel、PDF 的，草稿写进：" + l.At + "，名字写成“名字.docx.md”“名字.xlsx.csv”“名字.pdf.md”，Asking 会变成真的文件放过去\n");
         return o.ToString();
     }
+    const string Dye = "样子\tSheet1!A1:D1\t底色 FFF2CC\t字色 C00000\t加粗\n一行一片格子，用制表符（Tab）隔开，要换哪几样就写哪几样。颜色写六位的代码；去掉就写 底色 无、字色 无、不加粗。整列写 Sheet1!B:B，整行写 Sheet1!3:3。\n"; // Excel 里换颜色怎么写
     const string Cells = "数字照原文写，末尾的 0 和前面的加号都留着；公式以 = 开头，比如 =SUM(B2:B9)；百分数写 12.5%，日期写 2026-12-25。\n"; // Excel 里的一格怎么写
     /// 草稿怎么写。用得上的才说
     public string Rules() {
@@ -295,12 +296,18 @@ class Desk {
         if (all.Count > 0) o.Append("Word、Excel、PDF 你都只写草稿，Asking 会变成真的文件，不用你管后面的。\n");
         if (any || all.Count > 0) o.Append("用户看不到草稿，也不用知道有草稿：最后说结果时，就当文件已经做好了，用它真的名字。\n");
         if (any || has(".docx") || has(".pdf")) o.Append("Word 和 PDF 的草稿用 md 写：标题、加粗、列表、表格都行，图带不过去。只写正文，不要写“下面是”这类话。\n");
-        if (any || has(".xlsx")) o.Append("Excel 的草稿是逗号隔开的：每张表前面单独一行写 == 表名 ==，下面第一行是表头；里面有逗号或换行的格子加双引号；" + Cells);
+        if (any || has(".docx")) o.Append("用户要页眉、页脚、页码的（只有 Word 行），在草稿最前面单独写一行，“页眉”或“页脚”后面一个制表符（Tab）再写内容：\n页脚\t第 〔页码〕 页，共 〔总页数〕 页\n");
+        if (any || has(".xlsx")) o.Append("Excel 的草稿是逗号隔开的：每张表前面单独一行写 == 表名 ==，下面第一行是表头；里面有逗号或换行的格子加双引号；" + Cells
+            + "表头本来就加粗、带浅灰底。用户还要别的颜色、加粗的，在最后加几行，写法是（表名用你上面起的）：\n" + Dye);
         if (all.Any(s => s.Change.Length > 0 && Office.End(s.To) == ".docx")) o.Append("Word 的改动这样写，一行一处，没提到的原样留着。编号就是抄出来的原文里方括号中的数字，后面一个制表符（Tab），再写整段新的字：\n"
             + "12\t第 12 段整段换成这些字\n12+\t在第 12 段后面加一段，样子照第 12 段\n12+15\t也是加在第 12 段后面，样子照第 15 段\n12-\n行12+\t甲\t乙\n行12-\n"
-            + "“12-”是删掉第 12 段；“行12+”是在第 12 段所在的那行表格后面加一行，一格一个；“行12-”是删掉那行表格。段落里面换行写 ↵；〔图1〕〔公式1〕这样的是动不了的东西，照抄留着。编号一直按原文的，不会因为前面加了、删了就变。\n");
+            + "“12-”是删掉第 12 段；“行12+”是在第 12 段所在的那行表格后面加一行，一格一个；“行12-”是删掉那行表格。段落里面换行写 ↵；〔图1〕〔公式1〕这样的是动不了的东西，照抄留着。编号一直按原文的，不会因为前面加了、删了就变。\n"
+            + "页眉页脚列在原文后面，也有编号，照样改；没列出来就是还没有，这样加，每页都有，平时居中，要靠边就写“页脚 靠右”：\n页眉\t公司内部资料\n页脚\t第 〔页码〕 页，共 〔总页数〕 页\n"
+            + "〔页码〕〔总页数〕会变成自己会变的数字，原来就有的照抄留着。加批注这样写，前一行对着第 12 段里的那几个字（照抄原文），后一行对着整段：\n批注12“三十日”\t和第 5 段写的六十日对不上\n批注12\t这一段缺违约责任\n"
+            + "已经有的批注列在最后，只能看，改不了也删不了，用户要的话在最后说一声。\n");
         if (all.Any(s => s.Change.Length > 0 && Office.End(s.To) == ".xlsx")) o.Append("Excel 的改动这样写，一行一格，表名、感叹号、格子，后面一个制表符（Tab），再写新内容；没提到的原样留着：\n"
-            + "Sheet1!B3\t1280\nSheet1!B9\t=SUM(B2:B8)\n+汇总\n汇总!A1\t名称\n“+汇总”是加一张叫汇总的新表。内容空着就是清掉那一格。要加行，就接着最后一行往下写。插行、删行、颜色、图表改不了，用户要的话在最后说一声。" + Cells);
+            + "Sheet1!B3\t1280\nSheet1!B9\t=SUM(B2:B8)\n+汇总\n汇总!A1\t名称\n“+汇总”是加一张叫汇总的新表。内容空着就是清掉那一格。要加行，就接着最后一行往下写。" + Cells + "换颜色、加粗这样写，内容不用再写一遍：\n" + Dye
+            + "原来就有颜色、加粗的格子，列在每张表的后面。插行、删行、图表、边框、列宽改不了，用户要的话在最后说一声。\n");
         return o.ToString();
     }
     /// 草稿对着的是哪个文件，写给用户看。抄本就是空的
