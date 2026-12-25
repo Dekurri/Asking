@@ -32,12 +32,12 @@ class Want : Json {
         lines = new Regex(@"(?<=\.\w{1,8})(:\d+([-:]\d+)*|#L\d+(-L?\d+)?)$"), // 看第几行到第几行，跟在文件名后面
         dig = new Regex(@"(?i)query|pattern|regex|glob|include|needle|^(paths|files)$|search_?(term|text|string)"),
         surf = new Regex(@"(?i)web[ _]?search|search_web|\b(search|searching|browse|browsing|google)\b.*\b(web|internet|online)\b|联网|上网|网页");
-    // DeepSeek Harness 和 Claude Code 不说是哪一类，标题就是工具的名字
+    // DeepSeek Harness、Claude Code 和 Codex 不说是哪一类，标题就是工具的名字
     static readonly Dictionary<string, string> tools = new Dictionary<string, string> {
         { "read", "read" }, { "read_image", "read" }, { "glob", "search" }, { "grep", "search" }, { "write", "edit" }, { "edit", "edit" }, { "apply_patch", "edit" },
         { "pwsh", "execute" }, { "bash", "execute" }, { "powershell", "execute" }, { "web_search", "fetch" }, { "web_fetch", "fetch" }, { "websearch", "fetch" }, { "webfetch", "fetch" }
     };
-    static readonly Regex patch = new Regex(@"(?m)^\*\*\* (?:(Add|Update|Delete) File|(Move) to): *(.+?) *\r?$");
+    public static readonly Regex Patch = new Regex(@"(?m)^[ \t]*\*\*\* (?:(Add|Update|Delete) File|(Move) to): *(.+?) *\r?$");
     /// 换成别家也有的说法：是哪一类，动哪几个文件
     static object Plainer(object call, string folder) {
         string kind, name = Str(call, "title").ToLowerInvariant();
@@ -47,7 +47,7 @@ class Want : Json {
         Action<string> at = p => places.Add(Map("path", p));
         string title = "";
         if (name == "apply_patch") {
-            var all = patch.Matches(Str(raw, "input")).Cast<Match>().ToList();
+            var all = Patch.Matches(Str(raw, "input")).Cast<Match>().ToList();
             foreach (var m in all) at(m.Groups[3].Value);
             if (all.Any(m => m.Groups[1].Value == "Delete" || m.Groups[2].Length > 0)) kind = "delete"; // 删掉的、挪走的，原来的位置上都没了
         } else if (kind == "search") {
@@ -132,7 +132,7 @@ static class Risk {
         new[] { "会装东西或卸载东西", @"\b(winget|choco|scoop|pip3?|npm|pnpm|yarn|cargo|gem|conda|uv|dotnet|go)\b.*\b(install|uninstall|add|remove|i)\b|\bmsiexec\b|\b(un)?install-(module|package|script)\b|\b(setup|install(er)?)[\w.-]*\.(exe|msi)\b" },
         new[] { "会从网上下一段程序直接运行，看不到里面写了什么", @"\b(iex|invoke-expression)\b|\|\s*(ba|z)?sh\b|\b(npx|bunx|uvx)\b" },
         new[] { "会连网，可能把东西发出去", @"\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|ssh|scp|sftp|ftp|rclone|send-mailmessage)\b|\bgit\b.*\b(push|clone|pull|fetch)\b|https?://" },
-        new[] { "会改系统或软件的设置", @"\breg(\.exe)?\s+(add|delete|import)\b|\b(set|new|remove)-itemproperty\b|\bhk(lm|cu):|\b(schtasks|netsh|setx|takeown|icacls|runas)\b|\bsc(\.exe)?\s+(create|config|delete|stop)\b|\bset-(executionpolicy|service|mppreference)\b|-verb\s+runas|\.(ssh|gemini|dsh|claude|aws|gnupg)\b" },
+        new[] { "会改系统或软件的设置", @"\breg(\.exe)?\s+(add|delete|import)\b|\b(set|new|remove)-itemproperty\b|\bhk(lm|cu):|\b(schtasks|netsh|setx|takeown|icacls|runas)\b|\bsc(\.exe)?\s+(create|config|delete|stop)\b|\bset-(executionpolicy|service|mppreference)\b|-verb\s+runas|\.(ssh|gemini|dsh|claude|codex|aws|gnupg)\b" },
         new[] { "会关掉正在用的程序，或者关机重启", @"\b(taskkill|stop-process|shutdown|restart-computer|stop-computer|logoff)\b" },
         new[] { "会运行一个脚本，里面写了什么这里看不到", @"[\w)""']\.(ps1|bat|cmd|vbs|js|wsf|py|sh)\b" }
     };
@@ -334,7 +334,7 @@ class Gate {
             Dir(Environment.SpecialFolder.Windows), Dir(Environment.SpecialFolder.ProgramFiles), Dir(Environment.SpecialFolder.ProgramFilesX86),
             Dir(Environment.SpecialFolder.CommonApplicationData), Dir(Environment.SpecialFolder.ApplicationData),
             Dir(Environment.SpecialFolder.LocalApplicationData),
-            Path.Combine(home, ".gemini"), Path.Combine(home, ".dsh"), Path.Combine(home, ".claude"), Path.Combine(home, ".claude.json"), Path.Combine(home, ".ssh"), Home
+            Path.Combine(home, ".gemini"), Path.Combine(home, ".dsh"), Path.Combine(home, ".claude"), Path.Combine(home, ".claude.json"), Path.Combine(home, ".codex"), Path.Combine(home, ".ssh"), Home
         }.Any(d => d.Length > 0 && (Same(path, d) || Under(path, d)));
     }
     public static string Home = AppDomain.CurrentDomain.BaseDirectory; // Asking 自己在哪

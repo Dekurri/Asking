@@ -36,6 +36,7 @@ static class Boot {
 
 static class Program {
     [STAThread] static void Main(string[] a) {
+        if (a.Length == 1 && a[0] == "bell") { Environment.ExitCode = Doorbell.Ring(); return; } // Codex 来按门铃，见 Codex.cs
         Native.SetProcessDPIAware();
         using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) if (g.DpiX <= 96) Look.Mode = TextFormattingMode.Display;
         System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; // TLS 1.2

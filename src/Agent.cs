@@ -12,6 +12,7 @@ class Agent {
     public string Mode = "";                         // “先问再动手”的那一档叫什么，打开后换过去。空的就是它没有这种档，靠 Bell
     public string Bell = "";                         // 门铃装好了，它会在报错栏里说这一句
     public string Hint = "";                         // 动手时要单独交代它的
+    public string Looks = "";                        // 看文件要单独交代它的，列清单时也说
     public bool Routes;                              // 它把同一家的模型分成几条路，不通的那条它自己不会换，由 Asking 换
     public Func<string> Find = () => null;           // 装在哪。没装就是 null
     public Action<Agent, ProcessStartInfo> Ready = (a, p) => { };
@@ -35,7 +36,16 @@ class Agent {
         Find = () => Seek("claude.exe", Path.Combine(Dir(Environment.SpecialFolder.UserProfile), @".local\bin")) ?? Seek("claude.cmd", Path.Combine(Dir(Environment.SpecialFolder.ApplicationData), "npm")),
         Ready = Tame, Dial = (a, folder) => new Claude(a, folder)
     };
-    public static readonly Agent[] All = { Agy, Dsh, Claude };
+    /// 也是用户平时用的那个，设置也是。这次打开时多带的几条在 Codex.cs：每一步都先来问，用户勾了上网才让搜
+    public static readonly Agent Codex = new Agent {
+        Id = "codex", Name = "Codex", Args = "app-server",
+        Find = () => Seek("codex.exe", Path.Combine(Dir(Environment.SpecialFolder.LocalApplicationData), @"Programs\OpenAI\Codex\bin")) ?? Seek("codex.cmd", Path.Combine(Dir(Environment.SpecialFolder.ApplicationData), "npm")) ?? Newest(Path.Combine(Dir(Environment.SpecialFolder.LocalApplicationData), @"OpenAI\Codex\bin"), "codex.exe"),
+        Dial = (a, folder) => new Codex(a, folder),
+        Looks = "你没有读文件的工具，看文件用命令，只能是这几种：Get-Content、Get-ChildItem、Select-String、rg。一条只看，路径写完整、加单引号，不用变量和括号，不接别的命令：这样写的不算动手，直接就能看，别的写法都会被拒绝。Get-Content 都带上 -Encoding UTF8，读出来是乱码再换成 -Encoding Default。\n",
+        Hint = "写、改、删文件都用 apply_patch，路径写完整。没有这个工具的，把它当命令跑，整条命令只能是下面这样，外面不加别的。新建是 *** Add File: 路径，每行前面加 +；删除是 *** Delete File: 路径。\n"
+            + "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: D:\\文件夹\\名字.md\n@@\n-原来的一行\n+改成的一行\n*** End Patch\nPATCH\n"
+    };
+    public static readonly Agent[] All = { Agy, Dsh, Claude, Codex };
     public static bool Any { get { return All.Any(a => a.Here); } }
     /// 装了的。只有一家就没得选，各处都不显示
     public static List<Agent> Found { get { return All.Where(a => a.Here).ToList(); } }
@@ -49,6 +59,11 @@ class Agent {
     static string Seek(string file, string usual) {
         var all = new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine }.SelectMany(t => (Environment.GetEnvironmentVariable("PATH", t) ?? "").Split(';'));
         return new[] { usual }.Concat(all.Distinct(StringComparer.OrdinalIgnoreCase).Where(d => !shop.IsMatch(d))).Select(d => At(d, file)).FirstOrDefault(p => p != null);
+    }
+    /// 桌面版自带的那份：每更新一次换一个文件夹，用最新的
+    static string Newest(string folder, string file) {
+        try { return !Directory.Exists(folder) ? null : new DirectoryInfo(folder).GetDirectories().OrderByDescending(d => d.LastWriteTimeUtc).Select(d => At(d.FullName, file)).FirstOrDefault(p => p != null); }
+        catch (IOException) { return null; } catch (UnauthorizedAccessException) { return null; }
     }
     static readonly Regex shop = new Regex(@"(?i)\\Microsoft\\WindowsApps\\?""?\s*$"); // 应用商店装的在这里占名字：叫 claude.exe 的是聊天软件，不是 Claude Code
     static string At(string folder, string file) {
@@ -75,7 +90,7 @@ class Agent {
         p.Arguments += " --patch \"" + Put(a, "gate.yml", rows) + "\"";
     }
     /// 打开时要带上的文件，放在临时文件夹里。返回完整路径
-    static string Put(Agent a, string name, string text) {
+    public static string Put(Agent a, string name, string text) {
         string to = Path.Combine(Path.GetTempPath(), "Asking-gate"), path = Path.Combine(to, name);
         try {
             Directory.CreateDirectory(to);

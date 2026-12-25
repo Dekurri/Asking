@@ -116,7 +116,7 @@ abstract class Line : Json {
         finally { Interlocked.Decrement(ref asking); Volatile.Write(ref heard, Environment.TickCount); }
     }
     /// 让它走。关上输入它自己会退，不退就结束掉。wait：等它走了再回来
-    public void Close(bool wait) {
+    public virtual void Close(bool wait) {
         var mine = p;
         if (mine == null) return;
         try { to.Close(); } catch (IOException) { }
