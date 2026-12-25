@@ -136,7 +136,8 @@ class Desk {
     public static string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", "Asking");
     public static bool Has(string path) { return Gate.Under(path, Root); }
 
-    /// 一份要做的：To 放在哪；From 照着哪份改，空的就是从头写；Whole、Change：两种草稿
+    const string Copied = ".原文.txt"; // 原来的字抄在这
+    /// 一份要做的：To 放在哪；From 照着哪份来，空的就是没有。草稿只收一种：Change 有就只收改动，空的才收 Whole（全部内容）
     class Sketch { public Job Job; public string To = "", From = "", Whole = "", Change = ""; public bool Fresh; }
     /// 名字没定的那几件：草稿放在 At，做好放进 Job.Place
     class Lot { public Job Job; public string At = ""; }
@@ -223,14 +224,13 @@ class Desk {
             Directory.CreateDirectory(at);
             string from = !s.Fresh ? to : j.Was.Count > i && j.Was[i] != j.Names[i] ? Gate.Full(j.Was[i], folder) ?? "" : ""; // 另存一份的，照着原来那份改
             if (from.Length > 0 && !Office.Drawn(from) && File.Exists(from) && Office.End(from) == Office.End(to)) {
-                string text = Path.Combine(at, name + ".原文.txt");
-                File.WriteAllText(text, Office.Marked(from), new UTF8Encoding(false));
+                string text = Path.Combine(at, name + Copied);
+                File.WriteAllText(text, j.Anew ? Office.Read(from, 2000000).Text : Office.Marked(from), new UTF8Encoding(false));
                 s.From = from;
-                s.Change = Path.Combine(at, name + ".改动.txt");
+                if (!j.Anew) s.Change = Path.Combine(at, name + ".改动.txt"); // 两种都给它挑，它会把原来的整个换掉，排版就没了
                 Reads.Add(text);
-                Files.Add(s.Change);
             }
-            Files.Add(s.Whole);
+            Files.Add(s.Change.Length > 0 ? s.Change : s.Whole);
             all.Add(s);
         }
         if (j.Place.Length == 0) return;
@@ -275,30 +275,32 @@ class Desk {
     public string Tell(Job j) {
         var o = new StringBuilder();
         foreach (var s in all.Where(s => s.Job == j)) {
-            string kind = "（" + Office.Call(s.To) + "）";
-            if (s.Change.Length == 0) o.Append("   要做出：" + s.To + kind + "。不要直接写它，把全部内容写进草稿：" + s.Whole + "\n");
-            else o.Append((s.From == s.To ? "   要改：" + s.To + kind : "   要做出：" + s.To + kind + "，在 " + s.From + " 的基础上改") + "。不要直接写它。原来的内容抄在：" + s.Change.Replace(".改动.txt", ".原文.txt") + "，先读；要改的地方写进：" + s.Change
-                + "\n   （只有用户说了要从头重写、原来的排版不要了，才改成把全部内容写进：" + s.Whole + "）\n");
+            string kind = "（" + Office.Call(s.To) + "）", was = Path.Combine(Path.GetDirectoryName(s.Whole), Path.GetFileName(s.To) + Copied);
+            if (s.From.Length == 0) o.Append("   要做出：" + s.To + kind + "。不要直接写它，把全部内容写进草稿：" + s.Whole + "\n");
+            else if (s.Change.Length == 0) o.Append((s.From == s.To ? "   要从头重写：" + s.To + kind : "   要做出：" + s.To + kind + "，照 " + s.From + " 从头重写") + "。不要直接写它。原来的内容抄在：" + was + "，先读；把全部内容写进草稿：" + s.Whole + "\n");
+            else o.Append((s.From == s.To ? "   要改：" + s.To + kind : "   要做出：" + s.To + kind + "，在 " + s.From + " 的基础上改") + "。不要直接写它。原来的内容抄在：" + was + "，先读；要改的地方写进：" + s.Change
+                + "\n   （只写要改的那几处，别把全部内容重写一遍：没提到的会原样留着，排版和图也在）\n");
         }
         foreach (var l in lots.Where(l => l.Job == j)) o.Append("   要做成 Word、Excel、PDF 的，草稿写进：" + l.At + "，名字写成“名字.docx.md”“名字.xlsx.csv”“名字.pdf.md”，Asking 会变成真的文件放过去\n");
         return o.ToString();
     }
+    const string Cells = "数字照原文写，末尾的 0 和前面的加号都留着；公式以 = 开头，比如 =SUM(B2:B9)；百分数写 12.5%，日期写 2026-12-25。\n"; // Excel 里的一格怎么写
     /// 草稿怎么写。用得上的才说
     public string Rules() {
         if (all.Count + lots.Count == 0 && copied.Length == 0) return "";
-        Func<string, bool> has = end => all.Any(s => Office.End(s.To) == end);
+        Func<string, bool> has = end => all.Any(s => s.Change.Length == 0 && Office.End(s.To) == end); // 要写全部内容的。只写改动的，另有一套写法
         bool any = lots.Count > 0;
         var o = new StringBuilder();
         if (copied.Length > 0) o.Append("Word、Excel、PDF、PPT 里的字已经抄出来了，读箭头后面抄好的，不要去读原文件：\n" + copied);
         if (all.Count > 0) o.Append("Word、Excel、PDF 你都只写草稿，Asking 会变成真的文件，不用你管后面的。\n");
         if (any || all.Count > 0) o.Append("用户看不到草稿，也不用知道有草稿：最后说结果时，就当文件已经做好了，用它真的名字。\n");
         if (any || has(".docx") || has(".pdf")) o.Append("Word 和 PDF 的草稿用 md 写：标题、加粗、列表、表格都行，图带不过去。只写正文，不要写“下面是”这类话。\n");
-        if (any || has(".xlsx")) o.Append("Excel 的草稿是逗号隔开的：每张表前面单独一行写 == 表名 ==，下面第一行是表头；里面有逗号或换行的格子加双引号；数字照原文写，末尾的 0 和前面的加号都留着；公式以 = 开头，比如 =SUM(B2:B9)；百分数写 12.5%，日期写 2026-12-25。\n");
+        if (any || has(".xlsx")) o.Append("Excel 的草稿是逗号隔开的：每张表前面单独一行写 == 表名 ==，下面第一行是表头；里面有逗号或换行的格子加双引号；" + Cells);
         if (all.Any(s => s.Change.Length > 0 && Office.End(s.To) == ".docx")) o.Append("Word 的改动这样写，一行一处，没提到的原样留着。编号就是抄出来的原文里方括号中的数字，后面一个制表符（Tab），再写整段新的字：\n"
             + "12\t第 12 段整段换成这些字\n12+\t在第 12 段后面加一段，样子照第 12 段\n12+15\t也是加在第 12 段后面，样子照第 15 段\n12-\n行12+\t甲\t乙\n行12-\n"
             + "“12-”是删掉第 12 段；“行12+”是在第 12 段所在的那行表格后面加一行，一格一个；“行12-”是删掉那行表格。段落里面换行写 ↵；〔图1〕〔公式1〕这样的是动不了的东西，照抄留着。编号一直按原文的，不会因为前面加了、删了就变。\n");
         if (all.Any(s => s.Change.Length > 0 && Office.End(s.To) == ".xlsx")) o.Append("Excel 的改动这样写，一行一格，表名、感叹号、格子，后面一个制表符（Tab），再写新内容；没提到的原样留着：\n"
-            + "Sheet1!B3\t1280\nSheet1!B9\t=SUM(B2:B8)\n+汇总\n汇总!A1\t名称\n“+汇总”是加一张叫汇总的新表。内容空着就是清掉那一格。要加行，就接着最后一行往下写。插行、删行、颜色、图表改不了，用户要的话在最后说一声。\n");
+            + "Sheet1!B3\t1280\nSheet1!B9\t=SUM(B2:B8)\n+汇总\n汇总!A1\t名称\n“+汇总”是加一张叫汇总的新表。内容空着就是清掉那一格。要加行，就接着最后一行往下写。插行、删行、颜色、图表改不了，用户要的话在最后说一声。" + Cells);
         return o.ToString();
     }
     /// 草稿对着的是哪个文件，写给用户看。抄本就是空的
@@ -325,8 +327,11 @@ class Desk {
         Func<string, bool> good = p => { lock (done) return p.Length > 0 && File.Exists(p) && (whole || done.Contains(p)); };
         foreach (var x in all) {
             var s = x;
-            string from = good(s.Change) ? s.Change : good(s.Whole) ? s.Whole : "";
-            if (from.Length == 0) continue;
+            string from = s.Change.Length > 0 ? s.Change : s.Whole;
+            if (!good(from)) {
+                if (from != s.Whole && good(s.Whole)) Bad[s.Job] = "它把全部内容重写了一遍，没有只写改动。用了的话原来的排版会没，就没有动“" + Path.GetFileName(s.To) + "”";
+                continue;
+            }
             at(Path.GetFileName(s.To));
             Try(s.Job, s.To, () => {
                 if (s.Fresh && File.Exists(s.To)) throw new UserError("“" + Path.GetFileName(s.To) + "”刚刚已经有了，没有盖掉它");

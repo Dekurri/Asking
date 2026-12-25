@@ -266,7 +266,7 @@ class Hand {
             + (job.Given.Count > 0 ? "用户拖进来的，要读就照抄进 reads：" + string.Join("、", job.Given) + "\n" : "") + has
             + "工作区（没说放哪就放这里）：" + job.Folder + "\n用户的桌面：" + Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
             + "\n用户的文档：" + Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) + "\n\n只回一段 JSON，别的都不写：\n"
-            + "{\"folder\":\"\",\"tasks\":[{\"do\":\"write\",\"title\":\"做成表格文件\",\"detail\":\"一句话说清写什么\",\"files\":[\"文件名.csv\"],\"into\":\"\",\"reads\":[],\"web\":\"\",\"url\":\"\",\"moves\":[]}]}\n"
+            + "{\"folder\":\"\",\"tasks\":[{\"do\":\"write\",\"title\":\"做成表格文件\",\"detail\":\"一句话说清写什么\",\"files\":[\"文件名.csv\"],\"anew\":false,\"into\":\"\",\"reads\":[],\"web\":\"\",\"url\":\"\",\"moves\":[]}]}\n"
             + "folder：用户说了放到哪里，就写那个文件夹的完整路径；没说就留空。\n"
             + "tasks：一件事一项，按先后排，只列用户要的，不要多加，最多 6 项。title 不超过 12 个字，用用户的语言。\n"
             + "do：这件是哪一种，用得上的几栏才填，别的留空：\n"
@@ -277,6 +277,7 @@ class Hand {
             + "- run：上面几种都做不到、只有运行命令才行的，比如装软件、转视频格式、解压。files 写命令会做出或改动哪些文件，说不准就留空数组。\n"
             + "- no：发消息、登录、点别的软件这类做不了的，在 detail 里说为什么。\n"
             + "files：要新建或改动的文件。用户说的是已有的文件，就用原来的名字；新的就起个看得懂的名字。\n"
+            + "anew：平时 false，已有的 Word 和 Excel 就只动要改的那几处，排版和图都留着。只有用户明说要从头重写、重新做一份盖掉原来的，才写 true：原来的排版和图会没。\n"
             + "into：平时留空。只有要新建好几个文件、又要看了内容才知道有哪些时（比如把一个文件夹里的每篇都翻译），files 留空，这里写放它们的文件夹，工作区就写 . ；放进同一个文件夹的合成一项。\n"
             + "reads：做这件事要先读哪些已有的文件，写完整路径，用户写了的照抄；要看整个文件夹就写文件夹。上面的对话和截图里已经有的内容不用读，要改动的那个文件也不用再写。没有就留空数组，不知道在哪的不要编。\n"
             + "web：平时留空。只有不上网就做不了的，才写要上网查什么，不超过 20 个字。";
@@ -525,6 +526,8 @@ class Hand {
             if ((w.Kind == "delete" || w.Kind == "move") && w.Paths.Count > 0 && w.Paths.All(p => Gate.Notes(p) || Desk.Has(p))) return false; // 收拾自己的草稿，不用让它忙，也不用告诉用户
             bool? planned = e.Planned(w);
             if (planned == true) return false; // 清单上勾了，轮到时 Asking 会做，不再问一遍
+            string whole = v == Verdict.Yes || w.Kind != "edit" || desk == null ? "" : string.Join("、", w.Paths.Select(desk.Real).Where(p => p.Length > 0).Select(Path.GetFileName).Distinct());
+            if (whole.Length > 0) { e.Stop("把 " + whole + " 整份重写（清单上没写要重写，原来的排版会没）"); return false; } // 只让它写改动，它要写全部内容。哪个等级都不行，不用问用户
             var miss = v == Verdict.No ? g.Missing(w) : new List<Wish>();
             if (v == Verdict.Ask) {
                 var mine = nod = new TaskCompletionSource<bool>();

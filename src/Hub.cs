@@ -96,7 +96,7 @@ class Hub {
         desk.Quit += Leave;
 
         pet.Tapped += Tap;
-        pet.Fed += all => Shoot(false, all);
+        pet.Fed += Feed;
         pet.Offered += on => { if (on) bubble.Say("给我看看？", "松手就行", false, 0); else Speak(); };
         bubble.Tapped += () => { if (word != null) Hear(); };
         bubble.Faded += () => { if (word != null && word.Plain) word = null; else if (word != null) word.Old = true; }; // 普通回答说过就算，历史里有
@@ -206,12 +206,24 @@ class Hub {
         catch (System.Runtime.InteropServices.ExternalException) { }
     }
     void ShowPet() { tray.Show(ask != null || big != null); Speak(); }
+    /// 答案窗口开着，里面有一次对话：小人接着它聊。要问新的，点窗口里的“新问题”，或者先关掉窗口
+    bool Going { get { return chat.Any && answerWin != null && answerWin.IsVisible; } }
     /// 点一下小人：有话要说，先给看；还在回答，就只把答案收起来或叫回来；答完了还没看，先给看；没这些事才是提问
     void Tap() {
         if (word != null && !(word.Plain && chat.Busy)) Hear(); // 窗口里正答着：点小人还是收起、叫回，要看后台那个就点气泡
         else if (chat.Busy && answerWin.IsVisible) answerWin.Hide();
         else if (chat.Busy || unseen && chat.Any) ShowAnswer();
+        else if (Going) { Page(false); More(); }
         else Start();
+    }
+    /// 文件拖给了小人。答案窗口开着，就放进它的输入框，还在回答也能先放着；不然截屏问新的
+    void Feed(string[] files) {
+        if (!Going) { Shoot(false, files); return; }
+        ShowAnswer();
+        answer.Here.Add(files);
+        answerWin.Activate();
+        Native.Front(new WindowInteropHelper(answerWin).Handle);
+        answer.Here.Input.Focus();
     }
 
     // ---- 换供应商和模型 ----
@@ -306,7 +318,7 @@ class Hub {
             close();
             shot.Dispose();
             if (had) answerWin.Show();
-            if (more) { answerWin.Activate(); answer.Input.Focus(); }
+            if (more) { answerWin.Activate(); answer.Here.Input.Focus(); }
             if (chat.Asks) Bring(); // 刚才在截屏，没打断
         };
         mine.Send += d => {

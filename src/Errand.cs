@@ -30,7 +30,7 @@ class Job {
         Was = new List<string>();                                               // 另存一份以前的 Names，一一对应。空的就是没有另存
     public string Into = "", Place = "";                                        // 要新建好几个文件，名字还说不出来：放在哪个文件夹（. 就是工作区）；完整路径
     public string Web = "";                                                     // 要上网查什么。空的就是不用
-    public bool On, Old, Did;                                                   // Old：会改动已有的文件；Did：做好了
+    public bool On, Old, Did, Anew;                                             // Old：会改动已有的文件；Did：做好了；Anew：用户说了要从头重写，原来的排版不要了
     public string No = "", Cannot = "", Result = "", Why = "";                  // No：助手自己说做不了；Cannot：勾不了的原因；Why：勾了，没做成的原因
     [ScriptIgnore] public bool Now, Seen, Slip, Held;                           // Now：正在做这件；Seen：看过文件夹里的情况了；Slip：写的时候出过错；Held：草稿写好了，等着变成真的文件
     [ScriptIgnore] public string At = "";                                       // 正在写哪个文件
@@ -38,6 +38,8 @@ class Job {
     [ScriptIgnore] public bool Fine { get { return !Did && Same.Count > 0; } }
     /// 能替用户勾上的：只新建、名字说得出来、不上网；或者只是挪个地方，随时能挪回来
     [ScriptIgnore] public bool Safe { get { return Cannot.Length == 0 && !Old && Into.Length == 0 && Web.Length == 0 && (Act == Act.Write || Act == Act.Move); } }
+    /// 会把已有的 Word、Excel 整个换掉：排版和图都没了，清单上要说清楚
+    [ScriptIgnore] public bool Redo { get { return Anew && Old && Act == Act.Write && Paths.Any(p => Office.Makes(p) && Gate.Has(p)); } }
     /// Asking 自己来的，不用助手
     [ScriptIgnore] public bool Own { get { return Act == Act.Get || Act == Act.Move || Act == Act.Drop; } }
     /// 另存了一份的，原来那几个在哪。它们不能动
@@ -246,7 +248,7 @@ class Errand {
             Act = Kind(x), Link = Fetch.Host(Json.Str(x, "url")).Length > 0 ? Json.Str(x, "url").Trim() : "", No = Json.Str(x, "do") == "no" ? Line("这件它做不了" + (Json.Str(x, "detail").Length > 0 ? "：" + Json.Str(x, "detail") : ""), 160) : "",
             Asks = Json.Each(x, "moves").Take(500).Select(h => new Hop { From = Json.Str(h, "from").Trim(), To = Json.Str(h, "to").Trim() }).ToList(),
             Reads = Json.Each(x, "reads").Select(f => (f as string ?? "").Trim()).Where(f => f.Length > 0).Take(8).ToList(),
-            Into = Json.Str(x, "into").Trim(), Web = Line(Json.Str(x, "web"), 80)
+            Into = Json.Str(x, "into").Trim(), Web = Line(Json.Str(x, "web"), 80), Anew = Json.Yes(x, "anew")
         }).Where(j => j.Title.Length > 0).ToList();
         string to = Json.Str(all, "folder").Trim(), home = Folder; // home：没写完整的，算在哪个文件夹里
         if (to.Length > 0) { // 用户说了放在别处：文件跟着去，工作区还是用户选的那个
@@ -380,7 +382,8 @@ class Proof {
         if (!j.Did) return;
         foreach (string p in j.Paths.Where(Fresh)) Sign(p);
         var wrote = j.All.Except(same).ToList();
-        j.Result = (wrote.Any(p => before.ContainsKey(p) && !Fresh(p)) ? "改好了，" : "") + (j.Made.Count > 1 ? "新建了 " + j.Made.Count + " 个文件" : string.Join("；", wrote.Select(Tell)))
+        var old = wrote.Where(p => before.ContainsKey(p) && !Fresh(p)).ToList();
+        j.Result = (old.Count == 0 ? "" : j.Anew && old.Any(Office.Makes) ? "整份重写好了，" : "改好了，") + (j.Made.Count > 1 ? "新建了 " + j.Made.Count + " 个文件" : string.Join("；", wrote.Select(Tell)))
             + (same.Count > 0 ? "；没有改动：" + string.Join("、", same.Select(Path.GetFileName)) : "");
     }
     /// 靠命令做的那件。ok：命令都跑成了。说了会做出哪些文件的，还要真的有

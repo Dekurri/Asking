@@ -221,7 +221,8 @@ class JobView : StackPanel {
             if (j.Paths.Count > 0) add(Sub((j.Old ? "会改：" : "会做出：") + to + (j.Old ? "（改前先备份）" : ""), j.Old ? Look.Bad : Look.Mute), j.Paths);
             return s;
         }
-        if (j.Paths.Count > 0) add(Writes(to, j.Old, j.Paths.All(p => p.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) ? "，Excel 能打开" : j.Paths.Any(Office.Makes) && j.Was.Count == 0 && j.Reads.Any(Office.Is) ? "，图和排版带不过去" : ""), j.Paths);
+        if (j.Redo) add(Sub("会整份重写：" + to + "（原来的排版和图会没，改前先备份）", Look.Bad), j.Paths);
+        else if (j.Paths.Count > 0) add(Writes(to, j.Old, j.Paths.All(p => p.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) ? "，Excel 能打开" : j.Paths.Any(Office.Makes) && (j.Was.Count == 0 || j.Anew) && j.Reads.Any(Office.Is) ? "，图和排版带不过去" : ""), j.Paths);
         if (j.Place.Length > 0) add(Sub("会写：" + FolderMenu.Quote(j.Place) + "里的多个新文件，名字做的时候才定", Look.Mute), new[] { j.Place });
         if (j.Act != Act.Write || !j.Old && j.Was.Count == 0) return s;
         var fork = Look.Button("Chip", j.Old ? "另存一份，不动原来的" : "不另存了，还是改原来的", () => o.Fork(j));

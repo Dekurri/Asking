@@ -51,6 +51,8 @@ class AnswerView : Grid {
 
     public bool Busy { get { return busy; } }
     public Field Field { get { return field; } }
+    /// 现在能打字的那个输入框：正在问想让助手做什么，就是那里的
+    public Field Here { get { return clarify != null ? clarify.Field : field; } }
     public TextBox Input { get { return field.Input; } }
     public string Hint { get { return field.Ghost.Text; } }
     public string Told { get { return cost.Text; } }
@@ -65,7 +67,7 @@ class AnswerView : Grid {
         scroll.PreviewMouseWheel += (o, e) => { scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * 0.6); e.Handled = true; };
         field.Changed += () => Say(hint);
         field.Big += p => { if (Big != null) Big(p); };
-        Drops.On(this, all => (clarify != null ? clarify.Field : field).Add(all));
+        Drops.On(this, all => Here.Add(all));
         Children.Add(Look.At(MakeHead(), 0, 0));
         Children.Add(Look.At(scroll, 1, 0));
         Children.Add(Look.At(MakeFoot(), 2, 0));
