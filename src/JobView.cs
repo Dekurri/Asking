@@ -21,6 +21,7 @@ class Orders {
     public Func<bool> Calls = () => false;                                           // 做完了小人会不会来说一声
     public Action<Errand> More = e => { }, Undo = e => { };                          // 先拦下的那几样让它做，接着做；做完了撤回
     public Action<string> Open = p => { }, Near = p => { };                          // 打开文件、打开所在的文件夹
+    public Action<Turn, Shown, string> Show = (t, x, p) => { };                      // 有好几个同名的，用户点了要打开的那个
     public Func<string, string> Browse = f => null;                                  // 让用户挑一个文件夹，null 就是没挑
 }
 
@@ -454,11 +455,18 @@ class JobView : StackPanel {
     }
     /// many：很多个文件，合成一行
     UIElement FileRow(string path, string more, List<string> many = null, string unit = " 个新文件") {
-        var words = Words(many == null ? Path.GetFileName(path) : many.Count + unit, more, Look.Mute);
+        return many == null ? FileRow(path, more, () => o.Open(path), () => o.Near(path)) : Strip(many.Count + unit, more, string.Join("\n", many.Take(30)), Chip("Chip", "所在文件夹", () => o.Open(path)));
+    }
+    /// 一个文件一行，右边能打开
+    public static UIElement FileRow(string path, string more, Action open, Action near) {
+        return Strip(Path.GetFileName(path), more, path, Chip("Chip", "打开", open), Chip("Chip", "所在文件夹", near));
+    }
+    static UIElement Strip(string title, string more, string tip, params UIElement[] right) {
+        var words = Words(title, more, Look.Mute);
         words.VerticalAlignment = VerticalAlignment.Center;
-        words.ToolTip = many == null ? path : string.Join("\n", many.Take(30));
+        words.ToolTip = tip;
         return new Border {
-            Child = Look.Ends(words, many == null ? Look.Row(Chip("Chip", "打开", () => o.Open(path)), Chip("Chip", "所在文件夹", () => o.Near(path))) : Look.Row(Chip("Chip", "所在文件夹", () => o.Open(path)))),
+            Child = Look.Ends(words, Look.Row(right)),
             BorderBrush = Look.Line, BorderThickness = new Thickness(1), Background = Brushes.White, CornerRadius = new CornerRadius(12),
             Padding = new Thickness(12, 8, 10, 9), Margin = new Thickness(0, 0, 0, 8)
         };

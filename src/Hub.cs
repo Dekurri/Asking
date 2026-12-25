@@ -214,7 +214,8 @@ class Hub {
         if (word != null && word.Of != t && !word.Plain && (e == null || word.Of.Last.Errand != null && word.Of.Last.Errand.Asking != null)) return; // 助手的事还没看，别被普通回答盖掉；正卡着等用户的，谁都不能盖
         var w = new Word { Of = t, More = "点我看", Plain = e == null };
         int did = e == null ? 0 : e.Todo.Count(j => j.Did), fine = e == null ? 0 : e.Todo.Count(j => j.Fine);
-        if (e == null) { w.Head = !t.Failed ? "答好了" : t.Last.Answer.Length > 0 ? "没答完" : "没答上来"; w.Good = !t.Failed; }
+        if (t.Last.Opening != null) w.Head = t.Last.Opening.All.All(x => x.At.Length > 0) ? "打开了" : t.Last.Opening.Good ? "要打开哪个，点一下" : "没打开";
+        else if (e == null) { w.Head = !t.Failed ? "答好了" : t.Last.Answer.Length > 0 ? "没答完" : "没答上来"; w.Good = !t.Failed; }
         else if (e.Asking != null) { w.Head = "有一步等你点头"; w.Stay = true; }
         else if (e.Homeless) { w.Head = "先给我选个工作区"; w.More = "点我选"; }
         else if (e.Step == Step.List) { w.Head = "清单列好了"; w.More = "点我看，勾上的才做"; }

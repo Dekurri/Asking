@@ -335,6 +335,11 @@ class AnswerView : Grid {
         i.Box.Visibility = Visibility.Collapsed;
         if (i.Jobs == null || i.Jobs.Of != e) i.Hold.Child = i.Jobs = new JobView(e, Orders); else i.Jobs.Refresh();
     }
+    /// 上面哪一句的答案变了：用户点了要打开的那个
+    public void Redraw(Turn t) {
+        var i = items.FirstOrDefault(x => x.Turn == t);
+        if (i != null) Prose.Fill(i.Box.Document, i.Seen = t.Answer, Look.Sizes[set.Size], Open);
+    }
     /// 说完了、停下了或者出错了。theirs：是这家供应商的问题
     public void Finish(string error, bool theirs = false) {
         Refresh();
@@ -371,6 +376,7 @@ class AnswerView : Grid {
             t.Margin = new Thickness(0, 0, 0, 8);
             i.Below.Children.Add(t);
         }
+        if (i.Turn.Opening != null) i.Below.Children.Add(new PickView(i.Turn, Orders));
         string looked = i.Turn.Looked;
         if (looked.Length > 0) {
             var t = Look.Text(looked, 12.5, Look.Mute);

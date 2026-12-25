@@ -97,6 +97,7 @@ abstract class Wire : Json {
     /// 搜索和思考的记录，只能原样还给同一家的同一个模型，思考也没有中途开关过；不然就只带文字
     protected static bool Same(Turn t, Turn now) { return t.To == now.To && t.By == now.By && (t.Level == "off") == (now.Level == "off"); }
 
+    public const string Fact = "Asking 的记录";
     /// 告诉模型每张图是什么
     static string Tell(Turn t) {
         int n = t.Pictures.Count - t.Pasted.Count - t.Paged.Count; // 屏幕上来的有几张，都在前面
@@ -117,10 +118,13 @@ abstract class Wire : Json {
         var each = t.Pasted.Select((zoom, i) => "第 " + (n + i + 1) + " 张图是" + (zoom ? "把前一张里我圈的地方放大了" : "我贴进来的"));
         return screen + string.Join("；", each) + "。";
     }
-    /// 问题的文字，前面是拖进来的文件，和附的图是什么
-    protected static string Words(Turn t) {
-        string files = string.Join("\n", t.Docs.Select(d => d.Tell(t.Judge)));
-        return (files.Length > 0 ? files + "\n\n" : "") + (t.Pictures.Count > 0 ? "（" + Tell(t) + "）\n" + t.Question
+    /// 模型回了什么。交给助手的、去打开的，它当时只回了一行；结果不是它说的，写在下一句前面，免得它不认
+    protected static string Spoke(Turn t) { return t.Fact.Length > 0 ? t.Cue : t.Answer; }
+    /// 问题的文字，前面是上一件事的结果、拖进来的文件，和附的图是什么
+    protected static string Words(IList<Turn> talk, Turn t) {
+        int at = talk.IndexOf(t);
+        string files = string.Join("\n", t.Docs.Select(d => d.Tell(t.Judge))), fact = at > 0 ? talk[at - 1].Fact : "";
+        return (fact.Length > 0 ? "（" + Fact + "，写的是上一件事在电脑上真实的结果：\n" + fact + "\n记录完。下面是我接着说的话。）\n\n" : "") + (files.Length > 0 ? files + "\n\n" : "") + (t.Pictures.Count > 0 ? "（" + Tell(t) + "）\n" + t.Question
             : t.Lost ? "（当时附了图，现在已经看不到了，只剩下面的文字。）\n" + t.Question : t.Question);
     }
     /// data:image/png;base64,…… 拆成类型和内容
@@ -211,7 +215,7 @@ class Completions : Wire {
     public override void Fill(Dictionary<string, object> ask, IList<Turn> talk, Turn now) {
         var o = new List<object> { Map("role", "system", "content", role) };
         foreach (var t in Told(talk, now)) {
-            object say = Words(t);
+            object say = Words(talk, t);
             if (t.Pictures.Count > 0) {
                 var parts = new List<object> { Map("type", "text", "text", say) };
                 parts.AddRange(t.Pictures.Select(p => Map("type", "image_url", "image_url", Map("url", p))));
@@ -219,7 +223,7 @@ class Completions : Wire {
             }
             o.Add(Map("role", "user", "content", say));
             if (t == now || t.Answer.Length == 0) continue;
-            var a = Map("role", "assistant", "content", t.Answer);
+            var a = Map("role", "assistant", "content", Spoke(t));
             if (own && Same(t, now)) {
                 if (t.Calls != null) a["server_tool_calls"] = t.Calls;
                 if (t.Thought.Length > 0) a["reasoning_content"] = t.Thought;
@@ -283,10 +287,10 @@ class Responses : Wire {
     public override void Fill(Dictionary<string, object> ask, IList<Turn> talk, Turn now) {
         var o = new List<object>();
         foreach (var t in Told(talk, now)) {
-            var parts = new List<object> { Map("type", "input_text", "text", Words(t)) };
+            var parts = new List<object> { Map("type", "input_text", "text", Words(talk, t)) };
             parts.AddRange(t.Pictures.Select(p => Map("type", "input_image", "image_url", p)));
             o.Add(Map("role", "user", "content", parts));
-            if (t != now && t.Answer.Length > 0) o.Add(Map("role", "assistant", "content", t.Answer));
+            if (t != now && t.Answer.Length > 0) o.Add(Map("role", "assistant", "content", Spoke(t)));
         }
         ask["input"] = o;
     }
@@ -385,7 +389,7 @@ class Messages : Wire {
     public override void Fill(Dictionary<string, object> ask, IList<Turn> talk, Turn now) {
         var o = new List<object>();
         foreach (var t in Told(talk, now)) {
-            object say = Words(t);
+            object say = Words(talk, t);
             if (t.Pictures.Count > 0) {
                 var parts = new List<object> { Map("type", "text", "text", say) };
                 foreach (string p in t.Pictures) {
@@ -396,7 +400,7 @@ class Messages : Wire {
             }
             o.Add(Map("role", "user", "content", say));
             if (t != now && t.Answer.Length > 0)
-                o.Add(Map("role", "assistant", "content", t.Blocks != null && Same(t, now) ? (object)t.Blocks : t.Answer));
+                o.Add(Map("role", "assistant", "content", t.Blocks != null && Same(t, now) ? (object)t.Blocks : Spoke(t)));
         }
         ask["messages"] = o;
     }
@@ -513,11 +517,11 @@ class Gemini : Wire {
     public override void Fill(Dictionary<string, object> ask, IList<Turn> talk, Turn now) {
         var o = new List<object>();
         foreach (var t in Told(talk, now)) {
-            var parts = new List<object> { Map("text", Words(t)) };
+            var parts = new List<object> { Map("text", Words(talk, t)) };
             foreach (string p in t.Pictures) { var x = Split(p); parts.Add(Map("inlineData", Map("mimeType", x[0], "data", x[1]))); }
             o.Add(Map("role", "user", "parts", parts));
             if (t != now && t.Answer.Length > 0)
-                o.Add(Map("role", "model", "parts", t.Blocks != null && Same(t, now) ? (object)t.Blocks : new object[] { Map("text", t.Answer) }));
+                o.Add(Map("role", "model", "parts", t.Blocks != null && Same(t, now) ? (object)t.Blocks : new object[] { Map("text", Spoke(t)) }));
         }
         ask["contents"] = o;
     }

@@ -397,7 +397,7 @@ class Hand {
         var o = new StringBuilder();
         foreach (var t in talk.Skip(link.Told)) {
             o.Append("用户：" + Cut(t.Question, 2000) + (t.Docs.Count > 0 ? "（拖进来的：" + string.Join("、", t.Docs.Select(d => d.At)) + "）" : "") + "\n");
-            string said = t.Errand != null && t.Errand.Step >= Step.Done ? t.Errand.Sum() : t.Answer;
+            string said = t.Errand != null && t.Errand.Step >= Step.Done ? t.Errand.Sum() : t.Opening != null ? t.Opening.Tell() : t.Answer;
             if (said.Length > 0) o.Append("回答：" + Cut(said, 6000) + "\n");
         }
         string all = o.ToString();

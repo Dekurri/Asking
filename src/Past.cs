@@ -17,17 +17,18 @@ class Said {
     public int ByPicture, Opened;
     public bool Seen = true, Shown;
     public Errand Errand; // 交给助手的事
+    public Opening Opening; // 打开过的
     public List<Doc> Docs = new List<Doc>(); // 拖进来的文件，只记名字和在哪
     public static Said Of(Turn t) {
         bool had = t.Pictures.Count > 0 || t.Lost;
         return new Said {
             Question = t.Question, Answer = t.Answer, Note = t.Note, By = t.By, From = t.From, Sources = t.Sources, Words = t.Words, ByPicture = t.ByPicture,
-            Opened = t.Opened, Seen = had, Shown = had, Errand = t.Errand, Docs = t.Docs, Pictures = t.Load == null ? t.Small : new List<string>() // 图还在后台准备，先不碰
+            Opened = t.Opened, Seen = had, Shown = had, Errand = t.Errand, Opening = t.Opening, Docs = t.Docs, Pictures = t.Load == null ? t.Small : new List<string>() // 图还在后台准备，先不碰
         };
     }
     public Turn Back(bool lost, List<string> small = null) {
         var t = new Turn {
-            Question = Question, Note = Note, By = By, From = From, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost, Errand = Errand,
+            Question = Question, Note = Note, By = By, From = From, Sources = Sources, Words = Words, ByPicture = ByPicture, Opened = Opened, Lost = lost, Errand = Errand, Opening = Opening,
             Docs = Docs.Select(d => new Doc { At = d.At, Small = d.Small, Folder = d.Folder }).ToList(),
             Small = small ?? new List<string>()
         };

@@ -93,6 +93,7 @@ class Chat {
         o.Rule = r => { now.Rule = r; set.Aide.Listed = r == Rule.Listed; set.Save(); Change(e => e.Rule = r); };
         o.Fork = j => Change(e => e.Fork(j));
         o.Move = Move;
+        o.Show = Show;
         o.Usual = () => Gate.Room(set.Aide.Space) ? set.Aide.Space : "";
         o.Model = m => Switch(m, null);
         o.Level = l => Switch(null, l);
@@ -207,7 +208,9 @@ class Chat {
         var talk = now;
         var turns = talk.Turns.ToList();
         var t = talk.Last;
-        t.Judge = !t.Just && Helps();
+        t.Opens = !t.Just;
+        t.Judge = t.Opens && Helps();
+        t.Opening = null;
         t.Shop = set.Now; // 现在就定下来，准备图的时候用户可能又换了
         t.By = t.Shop.Model;
         t.Level = t.Shop.Level(t.By);
@@ -219,8 +222,44 @@ class Chat {
         if (t.Refused != null) { t.Shop.Refuse(t.By, t.Refused); set.Save(); answer.Pick.Refresh(); } // 接口说没有这一档，以后不列了
         if (end.Lost) return;
         if (end.Error == null && !end.Halted && t.Wants) { Plan(talk, t.Question, true); return; }
+        if (end.Error == null && !end.Halted && t.Named != null) { Reveal(talk, t.Named); return; }
         Settle(talk, end);
         if (talk == now && end.Error == null) Purse(t);
+    }
+
+    // ---- 打开 ----
+    /// 说的是“打开某某”：找到它，用平时的软件打开。拿不准的列出来等用户点
+    async void Reveal(Talk talk, List<string> names) {
+        var t = talk.Last;
+        var had = talk.Turns.AsEnumerable().Reverse().SelectMany(Met).ToList();
+        string space = Gate.Room(talk.Kept.Space) ? talk.Kept.Space : Gate.Room(set.Aide.Space) ? set.Aide.Space : "";
+        var all = new List<Shown>();
+        var end = await Work(talk, "正在找…", mine => Task.Run(() => { foreach (string n in names) all.Add(Finder.Look(n, had, space, t.Question, mine.Token)); }));
+        if (end.Lost) return;
+        if (end.Error == null && !end.Halted) {
+            foreach (var x in all.Where(x => x.At.Length > 0)) Start(x, x.At);
+            t.Opening = new Opening { All = all };
+        }
+        t.Tell(t.Opening == null ? "" : t.Opening.Say());
+        Settle(talk, end, t.Opening == null || t.Opening.Good);
+        if (talk == now && end.Error == null) Purse(t);
+    }
+    static void Start(Shown x, string path) {
+        string bad = Finder.Start(path);
+        x.At = bad.Length == 0 ? path : "";
+        if (bad.Length > 0) x.Why = "“" + Finder.Title(path) + "”没打开：" + bad;
+    }
+    /// 这一句里做出来的、挪过去的、打开过的、用户给的。名字先在这里面找
+    static IEnumerable<string> Met(Turn t) {
+        var made = t.Errand == null ? new List<string>() : t.Errand.Todo.SelectMany(j => j.All.Concat(j.Hops.Where(h => h.Did).Select(h => h.To))).ToList();
+        return made.Concat(t.Opening == null ? new List<string>() : t.Opening.All.Select(x => x.At)).Concat(t.Docs.Select(d => d.At)).Where(p => p.Length > 0).Select(p => p.TrimEnd('\\'));
+    }
+    /// 有好几个，用户点了一个
+    void Show(Turn t, Shown x, string path) {
+        Start(x, path);
+        t.Tell(t.Opening.Say());
+        answer.Redraw(t);
+        if (now != null && !now.Busy && now.Turns.Contains(t)) Keep(now);
     }
 
     // ---- 交给助手 ----

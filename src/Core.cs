@@ -238,10 +238,11 @@ class Source { public string Title, Url; }
 
 /// 一问一答
 class Turn {
-    public const string Mark = "【交给助手】";         // 模型只回这一句，就是用户想让助手动手
+    public const string Mark = "【交给助手】", Show = "【替用户打开】"; // 模型只回这一句，就是用户想让助手动手；后面跟着名字，就是想打开它
     public string Question = "";
-    public bool Judge, Just;                           // Judge：让模型顺便分清是想问还是想做；Just：用户说了直接回答，不用分
+    public bool Judge, Opens, Just;                    // Judge：让模型顺便分清是想问还是想做；Opens：听出想打开什么；Just：用户说了直接回答，不用分
     public Errand Errand;                              // 交给助手的事；null 就是普通的问答
+    public Opening Opening;                            // Asking 自己去打开的；null 就是没有
     public List<string> Pictures = new List<string>(); // data: 地址，按发送顺序
     public List<Doc> Docs = new List<Doc>();           // 拖进来的文件和文件夹
     public bool Whole;                                 // 第一张是整个屏幕
@@ -275,16 +276,30 @@ class Turn {
     public long In, Hit, Out;
     readonly StringBuilder text = new StringBuilder();
     string Full { get { lock (text) return text.ToString(); } }
-    public string Answer { get { return Judge ? Hide(Full) : Full; } }
+    public string Answer { get { return Judge || Opens ? Hide(Full) : Full; } }
     /// 想让助手动手
     public bool Wants { get { string s = Bare(Full); return Judge && (s.StartsWith(Mark, StringComparison.Ordinal) || s.Length < 60 && s.Contains(Mark)); } }
+    /// 想打开什么：名字，或者完整路径。null 就是没想打开
+    public List<string> Named { get {
+        string s = Bare(Full);
+        if (!Opens || !(s.StartsWith(Show, StringComparison.Ordinal) || s.Length < 120 && s.Contains(Show))) return null;
+        return s.Substring(s.IndexOf(Show, StringComparison.Ordinal)).Split('\n').Select(x => x.Trim(' ', '\r', '*', '`')).Where(x => x.StartsWith(Show, StringComparison.Ordinal))
+            .SelectMany(x => x.Substring(Show.Length).Replace(Show, "|").Split('|', '｜')).Select(x => x.Trim()).Where(x => x.Length > 0).Distinct().Take(5).DefaultIfEmpty("").ToList();
+    } }
     static string Bare(string s) { return s.TrimStart(' ', '\r', '\n', '*', '`', '#', '>'); }
     /// 那一句不是写给用户看的。刚写出半截时也先不显示
-    static string Hide(string s) {
+    string Hide(string s) {
         string b = Bare(s);
-        if (b.StartsWith(Mark, StringComparison.Ordinal) || b.Length > 0 && b.Length < Mark.Length && Mark.StartsWith(b, StringComparison.Ordinal)) return "";
-        return s.Replace(Mark, "");
+        foreach (string m in new[] { Judge ? Mark : "", Opens ? Show : "" }.Where(m => m.Length > 0)) {
+            if (b.StartsWith(m, StringComparison.Ordinal) || b.Length > 0 && b.Length < m.Length && m.StartsWith(b, StringComparison.Ordinal)) return "";
+            s = s.Replace(m, "");
+        }
+        return s;
     }
+    /// 真的做过的事，Asking 记下来的。普通的回答是空的
+    public string Fact { get { return Opening != null ? Opening.Tell() : Errand != null && Errand.Step >= Step.Done ? Answer : ""; } }
+    /// 有记录的，模型当时回的就是这一行
+    public string Cue { get { return Opening != null ? Show + string.Join("|", Opening.All.Select(x => x.Name)) : Mark; } }
     public void Add(string s) {
         if (mulling) { mulling = false; Took = unchecked(Environment.TickCount - start); }
         lock (text) text.Append(s);
@@ -296,7 +311,7 @@ class Turn {
         Calls = Blocks = null;
         Raw = new ArrayList();
         Note = Thought = "";
-        Judge = false;
+        Judge = Opens = false;
     }
     public void Clear() {
         lock (text) text.Clear();
