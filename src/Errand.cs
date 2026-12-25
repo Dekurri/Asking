@@ -29,6 +29,7 @@ class Job {
         Blind = new List<string>(),                                             // 要看的文件夹里读不了的，带着为什么
         Was = new List<string>();                                               // 另存一份以前的 Names，一一对应。空的就是没有另存
     public string Into = "", Place = "";                                        // 要新建好几个文件，名字还说不出来：放在哪个文件夹（. 就是工作区）；完整路径
+    [ScriptIgnore] public string Base = "";                                     // 助手说：做的是哪个已有文件的改过版
     public string Web = "";                                                     // 要上网查什么。空的就是不用
     public bool On, Old, Did, Anew;                                             // Old：会改动已有的文件；Did：做好了；Anew：用户说了要从头重写，原来的排版不要了
     public string No = "", Cannot = "", Result = "", Why = "";                  // No：助手自己说做不了；Cannot：勾不了的原因；Why：勾了，没做成的原因
@@ -131,6 +132,7 @@ class Job {
 class Errand {
     public string Task = "", Folder = "";              // Folder：工作区。空的就是还没选
     public List<string> Given = new List<string>();    // 用户拖进来的文件和文件夹
+    [ScriptIgnore] public List<string> Met = new List<string>(); // 这次对话前面碰过的文件，新的在前
     public Step Step;
     public bool Typed;                                 // 用户自己打的那句话，不是点“交给助手…”来的
     public List<Job> Jobs = new List<Job>();
@@ -215,7 +217,7 @@ class Errand {
     }
     /// 换个工作区。会改动已有文件的、名字还没定的、要上网的，不替用户勾
     public void Move(string folder) {
-        if (!Gate.Same(folder, Folder)) foreach (var j in Jobs) j.Back(Folder); // 换了地方，同名的不一定还在
+        if (!Gate.Same(folder, Folder)) foreach (var j in Jobs.Where(j => !j.Was.Where((n, i) => n != j.Names[i]).Any(Path.IsPathRooted))) j.Back(Folder); // 换了地方，同名的不一定还在。原来那个写着完整路径的，不受影响
         Folder = folder;
         var coming = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var j in Jobs) {
@@ -251,7 +253,7 @@ class Errand {
             Act = Kind(x), Link = Fetch.Host(Json.Str(x, "url")).Length > 0 ? Json.Str(x, "url").Trim() : "", No = Json.Str(x, "do") == "no" ? Line("这件它做不了" + (Json.Str(x, "detail").Length > 0 ? "：" + Json.Str(x, "detail") : ""), 160) : "",
             Asks = Json.Each(x, "moves").Take(500).Select(h => new Hop { From = Json.Str(h, "from").Trim(), To = Json.Str(h, "to").Trim() }).ToList(),
             Reads = Json.Each(x, "reads").Select(f => (f as string ?? "").Trim()).Where(f => f.Length > 0).Take(8).ToList(),
-            Into = Json.Str(x, "into").Trim(), Web = Line(Json.Str(x, "web"), 80), Anew = Json.Yes(x, "anew")
+            Into = Json.Str(x, "into").Trim(), Base = Json.Str(x, "base").Trim(), Web = Line(Json.Str(x, "web"), 80), Anew = Json.Yes(x, "anew")
         }).Where(j => j.Title.Length > 0).ToList();
         string to = Json.Str(all, "folder").Trim(), home = Folder; // home：没写完整的，算在哪个文件夹里
         if (to.Length > 0) { // 用户说了放在别处：文件跟着去，工作区还是用户选的那个
@@ -271,6 +273,7 @@ class Errand {
             if (Gate.Same(full, Folder)) j.Into = "."; else if (full.Length > 0) j.Into = Job.Inside(full, Folder);
         }
         foreach (var j in Jobs) Aim(j, home);
+        foreach (var j in Jobs.Where(j => j.Act == Act.Write)) Match(j);
         Sift();
         Move(Folder);
         return true;
@@ -282,6 +285,20 @@ class Errand {
         if (s == "run") return Act.Run;
         if (s == "delete" || moves && s != "move" && Json.Each(x, "moves").All(h => Json.Str(h, "to").Trim().Length == 0)) return Act.Drop;
         return s == "move" || moves ? Act.Move : s == "download" || s.Length == 0 && Json.Str(x, "url").Trim().Length > 0 ? Act.Get : Act.Write;
+    }
+    /// 要写的是不是已经有的文件：用户拖进来的、这次对话前面碰过的，多半不在工作区里，只按工作区去找，就会当成没有、从头新做一份，批注、图和排版全没了
+    void Match(Job j) {
+        Func<string, string> known = n => Given.Concat(Met).FirstOrDefault(p => string.Equals(Path.GetFileName(p), Path.GetFileName(n), StringComparison.OrdinalIgnoreCase) && File.Exists(p));
+        Func<string, bool> bare = n => n.IndexOfAny(new[] { '\\', '/' }) < 0;
+        j.Names = j.Names.Select(n => bare(n) && !Office.Drawn(n) && known(n) != null ? Job.Inside(known(n), Folder) : n).Distinct().ToList(); // 只写了名字，就是在那个文件上改
+        // 做到别处去的：照着原来那个改
+        var was = j.Names.Select(n => {
+            string to = Gate.Full(n, Folder), from = j.Names.Count == 1 && j.Base.Length > 0 ? bare(j.Base) && known(j.Base) != null ? known(j.Base) : Gate.Full(j.Base, Folder) : known(n);
+            return to != null && from != null && Office.Makes(to) && !Office.Drawn(to) && !File.Exists(to) && Office.End(from) == Office.End(to) && File.Exists(from) && Gate.Shut(from).Length == 0 ? from : n;
+        }).ToList();
+        if (was.SequenceEqual(j.Names)) return;
+        j.Was = was;
+        j.Reads.AddRange(j.Spared(Folder));
     }
     /// 从哪、到哪，都写成说得清的。From 是现成的东西，换了工作区也还在那；To 在工作区里的，要跟着工作区走
     void Aim(Job j, string home) {

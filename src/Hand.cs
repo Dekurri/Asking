@@ -327,10 +327,10 @@ class Hand {
         Doing("正在看要做哪几件…");
         string has = await Names(job.Folder, job.Given, s, job.Task);
         string words = "现在只列清单，不要动手：不要写文件，不要运行命令，不要上网。用户说的文件不确定是哪个时，可以在工作区里找一下，别的不用看。\n" + mate.Who.Looks + Tale(talk) + "\n用户想让你做的：" + job.Task + "\n"
-            + (job.Given.Count > 0 ? "用户拖进来的，要读就照抄进 reads：" + string.Join("、", job.Given) + "\n" : "") + has
+            + (job.Given.Count > 0 ? "用户拖进来的（要改哪个，就把它的完整路径照抄进 files；要读，照抄进 reads）：" + string.Join("、", job.Given) + "\n" : "") + has
             + "工作区（没说放哪就放这里）：" + job.Folder + "\n用户的桌面：" + Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
             + "\n用户的文档：" + Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) + "\n\n只回一段 JSON，别的都不写：\n"
-            + "{\"folder\":\"\",\"tasks\":[{\"do\":\"write\",\"title\":\"做成表格文件\",\"detail\":\"一句话说清写什么\",\"files\":[\"文件名.csv\"],\"anew\":false,\"into\":\"\",\"reads\":[],\"web\":\"\",\"url\":\"\",\"moves\":[]}]}\n"
+            + "{\"folder\":\"\",\"tasks\":[{\"do\":\"write\",\"title\":\"做成表格文件\",\"detail\":\"一句话说清写什么\",\"files\":[\"文件名.csv\"],\"base\":\"\",\"anew\":false,\"into\":\"\",\"reads\":[],\"web\":\"\",\"url\":\"\",\"moves\":[]}]}\n"
             + "folder：用户说了放到哪里，就写那个文件夹的完整路径；没说就留空。\n"
             + "tasks：一件事一项，按先后排，只列用户要的，不要多加，最多 6 项。title 不超过 12 个字，用用户的语言。一件只能是一种 do，又要改又要删的，拆成两件。\n"
             + "do：这件是哪一种，用得上的几栏才填，别的留空：\n"
@@ -340,7 +340,8 @@ class Hand {
             + "- delete：删除，会放进回收站。moves 里只写 from。\n"
             + "- run：上面几种都做不到、只有运行命令才行的，比如装软件、转视频格式、解压。files 写命令会做出或改动哪些文件，说不准就留空数组。\n"
             + "- no：发消息、登录、点别的软件这类做不了的，在 detail 里说为什么。\n"
-            + "files：要新建或改动的文件。用户说的是已有的文件，就用原来的名字；新的就起个看得懂的名字。\n"
+            + "files：要新建或改动的文件。用户说的是已有的文件，就是要改它：在工作区里的写原来的名字，在别处的照抄完整路径，不要另起名字，也不要改成放在工作区。新的就起个看得懂的名字。\n"
+            + "base：平时留空。只有用户说了不动原来的 Word 或 Excel、要另外存一份改过的，才写原来那个文件的完整路径，files 里写新的名字：Asking 会照原来的复制一份再改，批注、排版和图都在。写全新的内容（比如总结、翻译）不算。\n"
             + "anew：平时 false，已有的 Word 和 Excel 就只动要改的那几处，排版和图都留着。只有用户明说要从头重写、重新做一份盖掉原来的，才写 true：原来的排版和图会没。\n"
             + "into：平时留空。只有要新建好几个文件、又要看了内容才知道有哪些时（比如把一个文件夹里的每篇都翻译），files 留空，这里写放它们的文件夹，工作区就写 . ；放进同一个文件夹的合成一项。\n"
             + "reads：做这件事要先读哪些已有的文件，写完整路径，用户写了的照抄；要看整个文件夹就写文件夹。上面的对话和截图里已经有的内容不用读，要改动的那个文件也不用再写。没有就留空数组，不知道在哪的不要编。\n"

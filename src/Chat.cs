@@ -250,7 +250,7 @@ class Chat {
         if (bad.Length > 0) x.Why = "“" + Finder.Title(path) + "”没打开：" + bad;
     }
     /// 这一句里做出来的、挪过去的、打开过的、用户给的。名字先在这里面找
-    static IEnumerable<string> Met(Turn t) {
+    internal static IEnumerable<string> Met(Turn t) {
         var made = t.Errand == null ? new List<string>() : t.Errand.Todo.SelectMany(j => j.All.Concat(j.Hops.Where(h => h.Did).Select(h => h.To))).ToList();
         return made.Concat(t.Opening == null ? new List<string>() : t.Opening.All.Select(x => x.At)).Concat(t.Docs.Select(d => d.At)).Where(p => p.Length > 0).Select(p => p.TrimEnd('\\'));
     }
@@ -268,7 +268,7 @@ class Chat {
     async void Plan(Talk talk, string task, bool typed) {
         var t = talk.Last;
         string kept = talk.Kept.Space.Length > 0 ? talk.Kept.Space : set.Aide.Space, space = Gate.Room(kept) ? kept : "";
-        var e = t.Errand = new Errand { Task = task, Typed = typed, Folder = space, Rule = talk.Rule, By = Agent.Now(set.Aide).Id, Given = t.Docs.Select(d => d.At).ToList(), Tip = space != kept ? "原来的工作区 " + kept + " 不见了" : "" };
+        var e = t.Errand = new Errand { Task = task, Typed = typed, Folder = space, Rule = talk.Rule, By = Agent.Now(set.Aide).Id, Given = t.Docs.Select(d => d.At).ToList(), Met = talk.Turns.Where(x => x != t).Reverse().SelectMany(Met).ToList(), Tip = space != kept ? "原来的工作区 " + kept + " 不见了" : "" };
         t.Tell("");
         if (talk == now) answer.Refresh();
         if (e.Homeless) { // 先等用户选，选好了接着列
