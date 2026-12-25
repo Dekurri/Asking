@@ -14,10 +14,25 @@ class Cell {
     public Sort Is;
     public string Text = "", Look = ""; // Look：该怎么显示，比如 0%、yyyy-mm-dd。空的就是平常样子
     static readonly Regex number = new Regex(@"^-?(0|[1-9]\d{0,14})(\.\d{1,12})?([eE][+-]\d{1,3})?$"), comma = new Regex(@"^-?[1-9]\d{0,2}(,\d{3})+(\.\d{1,8})?$"), percent = new Regex(@"^-?\d{1,12}(\.\d{1,8})?%$"),
+        signed = new Regex(@"^\+(\d{1,6}|\d+\.\d+|\d+(\.\d+)?%|\d{1,3}(,\d{3})+(\.\d+)?)$"), tail = new Regex(@"^-?\d+\.\d*0$"), // 带加号的数；末尾有 0 的小数
         date = new Regex(@"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$"), risky = new Regex(@"(?i)\b(webservice|call|register(\.id)?|exec|hyperlink)\s*\(|^=[^""(]*\|"); // 公式里会连网、会跑程序的
     static readonly CultureInfo plain = CultureInfo.InvariantCulture;
     static string Number(double d) { return d.ToString("R", plain); }
-    /// 0012、1E5 这样的编号、太长的数字，都当文字，不然会变样
+    /// 数字照原来的写法显示：一样多位的小数，加号留着。t：不带加号的写法
+    static string Shape(string t, bool plus, string whole, string end = "") {
+        int dot = t.IndexOf('.');
+        string s = whole + (dot < 0 ? "" : "." + new string('0', t.Skip(dot).Count(char.IsDigit))) + end;
+        return plus ? "+" + s + ";-" + s : s;
+    }
+    /// 反过来：文件里只存着 27.4，看它的样子补回 27.40、+0.55，和用户看到的一样。只补不舍
+    public static string Shown(string n, string look) {
+        var m = Regex.Match(look, @"^(\+)?(?:#,##)?0(?:\.(0+))?%?(?:;|$)");
+        if (!m.Success || n.Contains("E")) return n;
+        int dot = n.IndexOf('.'), more = m.Groups[2].Length - (dot < 0 ? 0 : n.Length - dot - 1);
+        if (more > 0) n += (dot < 0 ? "." : "") + new string('0', more);
+        return (m.Groups[1].Success && n[0] != '-' ? "+" : "") + n;
+    }
+    /// 0012、1E5 这样的编号、太长的数字、+86 开头的手机号，都当文字，不然会变样
     public static Cell Of(string s) {
         string t = s.Trim();
         if (t.Length == 0) return new Cell();
@@ -26,9 +41,11 @@ class Cell {
             if (risky.IsMatch(t)) throw new UserError("公式“" + Want.Short(t, 40) + "”会连网或者跑程序，没有写进去");
             return new Cell { Is = Sort.Formula, Text = t.Substring(1) };
         }
-        if (number.IsMatch(t) && t.Count(char.IsDigit) <= 17 && double.TryParse(t, NumberStyles.Float, plain, out d)) return new Cell { Is = Sort.Number, Text = Number(d) };
-        if (comma.IsMatch(t) && double.TryParse(t.Replace(",", ""), NumberStyles.Float, plain, out d)) return new Cell { Is = Sort.Number, Text = Number(d), Look = t.Contains(".") ? "#,##0.00" : "#,##0" };
-        if (percent.IsMatch(t)) return new Cell { Is = Sort.Number, Text = Number((double)(decimal.Parse(t.TrimEnd('%'), plain) / 100)), Look = t.Contains(".") ? "0.00%" : "0%" };
+        bool plus = signed.IsMatch(t);
+        string n = plus ? t.Substring(1) : t;
+        if (number.IsMatch(n) && n.Count(char.IsDigit) <= 17 && double.TryParse(n, NumberStyles.Float, plain, out d)) return new Cell { Is = Sort.Number, Text = Number(d), Look = plus || tail.IsMatch(n) ? Shape(n, plus, "0") : "" };
+        if (comma.IsMatch(n) && double.TryParse(n.Replace(",", ""), NumberStyles.Float, plain, out d)) return new Cell { Is = Sort.Number, Text = Number(d), Look = Shape(n, plus, "#,##0") };
+        if (percent.IsMatch(n)) return new Cell { Is = Sort.Number, Text = Number((double)(decimal.Parse(n.TrimEnd('%'), plain) / 100)), Look = Shape(n, plus, "0", "%") };
         var m = date.Match(t);
         if (m.Success) {
             Func<int, int> at = i => m.Groups[i].Success ? int.Parse(m.Groups[i].Value) : 0;
@@ -142,7 +159,7 @@ class Xlsx {
             var t = DateTime.FromOADate(d + (from1904 ? 1462 : 0)).AddMilliseconds(500);
             return t.ToString(clock == "day" ? "yyyy-MM-dd" : t.Second == 0 ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         }
-        return look.Contains("%") ? Math.Round(d * 100, 8).ToString("0.########", CultureInfo.InvariantCulture) + "%" : d.ToString("G15", CultureInfo.InvariantCulture);
+        return look.Contains("%") ? Cell.Shown(Math.Round(d * 100, 8).ToString("0.########", CultureInfo.InvariantCulture), look) + "%" : Cell.Shown(d.ToString("G15", CultureInfo.InvariantCulture), look);
     }
     /// 每张表一段：第一行是列的字母，每行前面是行号，用制表符隔开。most：最多多少个字
     public static string Read(string path, int most, out bool cut) {
@@ -238,9 +255,10 @@ class Xlsx {
         if (c == null && v.Is == Cell.Sort.Empty) return false;
         if (c != null) {
             var f = c.Element(S + "f");
-            if (f == null && Value(c) == say || f != null && v.Is == Cell.Sort.Formula && f.Value == v.Text) return false;
-            string look = Look(c), was = (string)c.Attribute("t");
-            if (v.Is == Cell.Sort.Number && f == null && (look == "@" || (was == "s" || was == "inlineStr") && Cell.Of(Value(c)).Is == Cell.Sort.Number)) v = new Cell { Is = Cell.Sort.Text, Text = say }; // 原来就把数字当文字存，比如编号
+            string look = Look(c), was = (string)c.Attribute("t"), old = Value(c);
+            bool same = v.Is == Cell.Sort.Number && v.Look.Length == 0 && (was ?? "n") == "n" && Cell.Of(old).Text == v.Text; // 27.40 的格子里写 27.4
+            if (f == null && (old == say || same) || f != null && v.Is == Cell.Sort.Formula && f.Value == v.Text) return false;
+            if (v.Is == Cell.Sort.Number && f == null && (look == "@" || (was == "s" || was == "inlineStr") && !old.StartsWith("+") && Cell.Of(old).Is == Cell.Sort.Number)) v = new Cell { Is = Cell.Sort.Text, Text = say }; // 原来就把数字当文字存，比如编号
             Spell(t, c);
         } else c = Make(t, row, col);
         if (head != null) Rename(t, head, v.Text);
@@ -436,8 +454,8 @@ class Xlsx {
         const string main = "xl/workbook.xml";
         var p = Pack.New(main, Kind + "sheet.main+xml");
         var list = new XElement(S + "sheets");
-        // 0 平常，1 表头，2 长文字自动换行，后面每种显示数字的办法一个
-        var forms = new[] { "0%", "0.00%", "#,##0", "#,##0.00", "yyyy-mm-dd", "yyyy-mm-dd hh:mm" };
+        // 0 平常，1 表头，2 长文字自动换行，后面用到了哪种显示数字的办法，就加一个
+        var forms = new List<string>();
         for (int i = 0; i < all.Count; i++) {
             var rows = all[i].Value;
             int wide = rows.Count == 0 ? 0 : rows.Max(r => r.Count);
@@ -453,7 +471,8 @@ class Xlsx {
                     size[x] = Math.Max(size[x], Math.Min(50, long1 + 2));
                     if (v.Is == Cell.Sort.Empty && y > 0) continue;
                     var c = new XElement(S + "c", new XAttribute("r", Cell.Col(x + 1) + (y + 1)));
-                    int form = y == 0 ? 1 : v.Look.Length > 0 ? 3 + Array.IndexOf(forms, v.Look) : v.Is == Cell.Sort.Text && (long1 > 48 || say.Contains("\n")) ? 2 : 0;
+                    if (v.Look.Length > 0 && !forms.Contains(v.Look)) forms.Add(v.Look);
+                    int form = y == 0 ? 1 : v.Look.Length > 0 ? 3 + forms.IndexOf(v.Look) : v.Is == Cell.Sort.Text && (long1 > 48 || say.Contains("\n")) ? 2 : 0;
                     if (form > 0) c.SetAttributeValue("s", form);
                     Write(c, new Cell { Is = v.Is, Text = v.Text }, null);
                     row.Add(c);
@@ -472,7 +491,7 @@ class Xlsx {
         p.Put(main, new XElement(S + "workbook", new XAttribute(XNamespace.Xmlns + "r", Pack.R), new XElement(S + "bookViews", new XElement(S + "workbookView")), list, new XElement(S + "calcPr", new XAttribute("fullCalcOnLoad", 1))));
         p.Save(to);
     }
-    static XElement Styles(string[] forms) {
+    static XElement Styles(List<string> forms) {
         Func<string, object, XAttribute> a = (n, v) => new XAttribute(n, v);
         Func<string, object, XElement> val = (n, v) => new XElement(S + n, new XAttribute("val", v));
         Func<bool, XElement> font = bold => new XElement(S + "font", bold ? new XElement(S + "b") : null, val("sz", 11), val("name", "等线"), val("family", 2), val("charset", 134));
@@ -483,7 +502,7 @@ class Xlsx {
         var top = new XElement(S + "alignment", a("vertical", "top"), a("wrapText", 1));
         var all = new[] { xf(0, 0, 0, null), xf(0, 1, 2, null), xf(0, 0, 0, top) }.Concat(forms.Select(f => xf(id(f), 0, 0, null))).ToList();
         return new XElement(S + "styleSheet",
-            new XElement(S + "numFmts", a("count", own.Count), own.Select(f => new XElement(S + "numFmt", a("numFmtId", id(f)), a("formatCode", f)))),
+            own.Count == 0 ? null : new XElement(S + "numFmts", a("count", own.Count), own.Select(f => new XElement(S + "numFmt", a("numFmtId", id(f)), a("formatCode", f)))),
             new XElement(S + "fonts", a("count", 2), font(false), font(true)),
             new XElement(S + "fills", a("count", 3), new XElement(S + "fill", new XElement(S + "patternFill", a("patternType", "none"))), new XElement(S + "fill", new XElement(S + "patternFill", a("patternType", "gray125"))),
                 new XElement(S + "fill", new XElement(S + "patternFill", a("patternType", "solid"), new XElement(S + "fgColor", a("rgb", "FFF2F3F5")), new XElement(S + "bgColor", a("indexed", 64))))),

@@ -291,8 +291,9 @@ class Desk {
         var o = new StringBuilder();
         if (copied.Length > 0) o.Append("Word、Excel、PDF、PPT 里的字已经抄出来了，读箭头后面抄好的，不要去读原文件：\n" + copied);
         if (all.Count > 0) o.Append("Word、Excel、PDF 你都只写草稿，Asking 会变成真的文件，不用你管后面的。\n");
+        if (any || all.Count > 0) o.Append("用户看不到草稿，也不用知道有草稿：最后说结果时，就当文件已经做好了，用它真的名字。\n");
         if (any || has(".docx") || has(".pdf")) o.Append("Word 和 PDF 的草稿用 md 写：标题、加粗、列表、表格都行，图带不过去。只写正文，不要写“下面是”这类话。\n");
-        if (any || has(".xlsx")) o.Append("Excel 的草稿是逗号隔开的：每张表前面单独一行写 == 表名 ==，下面第一行是表头；里面有逗号或换行的格子加双引号；公式以 = 开头，比如 =SUM(B2:B9)；百分数写 12.5%，日期写 2026-12-25。\n");
+        if (any || has(".xlsx")) o.Append("Excel 的草稿是逗号隔开的：每张表前面单独一行写 == 表名 ==，下面第一行是表头；里面有逗号或换行的格子加双引号；数字照原文写，末尾的 0 和前面的加号都留着；公式以 = 开头，比如 =SUM(B2:B9)；百分数写 12.5%，日期写 2026-12-25。\n");
         if (all.Any(s => s.Change.Length > 0 && Office.End(s.To) == ".docx")) o.Append("Word 的改动这样写，一行一处，没提到的原样留着。编号就是抄出来的原文里方括号中的数字，后面一个制表符（Tab），再写整段新的字：\n"
             + "12\t第 12 段整段换成这些字\n12+\t在第 12 段后面加一段，样子照第 12 段\n12+15\t也是加在第 12 段后面，样子照第 15 段\n12-\n行12+\t甲\t乙\n行12-\n"
             + "“12-”是删掉第 12 段；“行12+”是在第 12 段所在的那行表格后面加一行，一格一个；“行12-”是删掉那行表格。段落里面换行写 ↵；〔图1〕〔公式1〕这样的是动不了的东西，照抄留着。编号一直按原文的，不会因为前面加了、删了就变。\n");
@@ -313,6 +314,8 @@ class Desk {
         return s != null ? s.Job : l != null ? l.Job : null;
     }
     public void Wrote(string path) { lock (done) done.Add(path); }
+    /// 它最后说的话里要是还提到草稿的名字，换成真的名字
+    public static string Plain(string say) { return Regex.Replace(say, @"(?i)(\.(?:docx|xlsx|pdf))\.(?:md|csv)(?![A-Za-z0-9])", "$1"); }
     /// 草稿的名字去掉最后那截，就是真的名字
     static string Name(string path) { string n = Path.GetFileName(path), bare = Path.GetFileNameWithoutExtension(n); return Office.Makes(bare) ? bare : n; }
 
